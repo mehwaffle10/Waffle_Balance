@@ -133,6 +133,10 @@ bool serverBlobCheck(CBlob@ blob, BuildBlock@ block, Vec2f cursorPos, bool repai
 	if (!(block.support > 0 ? map.hasSupportAtPos(cursorPos) : true)) 
 		return false;
 
+	// Waffle: Client side building
+	if (!hasTileAnchor(map, map.getTileOffsetFromTileSpace(map.getTileSpacePosition(cursorPos))))
+		return false;
+
 	// Is the pos currently collapsing?
 	if (map.isTileCollapsing(cursorPos))
 		return false;

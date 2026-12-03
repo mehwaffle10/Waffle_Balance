@@ -46,6 +46,16 @@ bool canPlaceNextTo(CMap@ map, const Tile &in tile)
 	return tile.support > 0;
 }
 
+// Waffle: Client side building
+bool hasTileAnchor(CMap@ map, const int offset)
+{
+    return map.isTileBackgroundNonEmpty(map.getTile(offset))        ||
+		canPlaceNextTo(map, map.getTile(offset - 1))                ||
+		canPlaceNextTo(map, map.getTile(offset + 1))                ||
+		canPlaceNextTo(map, map.getTile(offset - map.tilemapwidth)) ||
+		canPlaceNextTo(map, map.getTile(offset + map.tilemapwidth));
+}
+
 bool isBuildableAtPos(CBlob@ this, Vec2f p, BuildBlock@ block, bool &out sameTile)  // Waffle: Client side building
 {
 	CMap@ map = this.getMap();
@@ -107,16 +117,8 @@ bool isBuildableAtPos(CBlob@ this, Vec2f p, BuildBlock@ block, bool &out sameTil
 		}
 	}
 
-	if (
-		!hasGhostSupport(tilespace)             &&      // Waffle: Client side building
-		!map.isTileBackgroundNonEmpty(backtile) &&      // can put against background
-		!(                                              // can put sticking next to something
-			canPlaceNextTo(map, left) ||
-			canPlaceNextTo(map, right) ||
-			canPlaceNextTo(map, up) ||
-			canPlaceNextTo(map, down)
-		)
-	)
+	// Waffle: Client side building
+	if (!hasGhostSupport(tilespace) && !hasTileAnchor(map, offset))
 	{
 		return false;
 	}
