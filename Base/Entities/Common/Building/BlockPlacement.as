@@ -6,14 +6,14 @@
 #include "SmoothPositioning.as"  // Waffle: Smooth tile rendering
 
 // Called server side
-void PlaceBlock(CBlob@ this, u8 index, Vec2f cursorPos)
+bool PlaceBlock(CBlob@ this, u8 index, Vec2f cursorPos)
 {
 	BuildBlock@ bc = getBlockByIndex(this, index);
 
 	if (bc is null)
 	{
 		warn("BuildBlock is null " + index);
-		return;
+		return false;
 	}
 
 	string name = "Blob " + this.getName();
@@ -53,7 +53,11 @@ void PlaceBlock(CBlob@ this, u8 index, Vec2f cursorPos)
 		{
 			GE_BuildBlock(p.getNetworkID(), bc.tile); // gameplay event for coins
 		}
+
+		return true;
 	}
+
+	return false;
 }
 
 // Returns true if pos is valid
@@ -115,6 +119,7 @@ void onInit(CBlob@ this)
 	AddCursor(this);
 	SetupBuildDelay(this);
 	this.addCommandID("placeBlock");
+	this.addCommandID("placeBlockRejected");
 
 	this.getCurrentScript().runFlags |= Script::tick_not_ininventory;  // Waffle: Client side building
 	this.getCurrentScript().runFlags |= Script::tick_not_attached;
@@ -179,10 +184,12 @@ void onTick(CBlob@ this)
 	{
 		if (bc.hasReqs && bc.cursorClose && bc.buildable && bc.supported)
 		{
+			Vec2f ghostTilePos = map.getTileSpacePosition(bc.tileAimPos);  // Waffle: Client side building
 			CBitStream params;
 			params.write_u8(blockIndex);
 			//params.write_Vec2f(bc.tileAimPos);
 			params.write_Vec2f(this.getAimPos()); // we're gonna send the aimpos and double-check range on server for safety
+			params.write_Vec2f(ghostTilePos);
 			this.SendCommand(this.getCommandID("placeBlock"), params);
 			u32 delay = getCurrentBuildDelay(this);
 			// Waffle: Build backwall faster
@@ -198,7 +205,7 @@ void onTick(CBlob@ this)
 				block.tile,
 				block.name,
 				block.icon,
-				map.getTileSpacePosition(bc.tileAimPos),
+				ghostTilePos,
 				map.tilesize / 2,
 				0,
 				false,
@@ -339,6 +346,9 @@ void onCommand(CBlob@ this, u8 cmd, CBitStream @params)
 		Vec2f aimpos;
 		if (!params.saferead_Vec2f(aimpos)) return;
 
+		Vec2f ghostTilePos;
+		if (!params.saferead_Vec2f(ghostTilePos)) return;
+
 		// convert aimpos to tileaimpos (on server this time);
 		Vec2f pos = this.getPosition();
 		Vec2f mouseNorm = aimpos - pos;
@@ -359,11 +369,25 @@ void onCommand(CBlob@ this, u8 cmd, CBitStream @params)
 			tileaimpos = getMap().getTileWorldPosition(getMap().getTileSpacePosition(aimpos));
 		}
 
+		// Waffle: Client side building
 		// out of range
 		if (mouseLen >= getMaxBuildDistance(this))
 		{
+			server_RejectGhostBlock(this, this.getCommandID("placeBlockRejected"), ghostTilePos);
 			return;
 		} 
-		PlaceBlock(this, index, tileaimpos);
+		if (!PlaceBlock(this, index, tileaimpos))
+		{
+			server_RejectGhostBlock(this, this.getCommandID("placeBlockRejected"), ghostTilePos);
+		}
+	}
+	else if (cmd == this.getCommandID("placeBlockRejected") && isClient())
+	{
+		if (!this.isMyPlayer()) return;
+
+		Vec2f ghostTilePos;
+		if (!params.saferead_Vec2f(ghostTilePos)) return;
+
+		RejectGhostBlock(ghostTilePos);
 	}
 }

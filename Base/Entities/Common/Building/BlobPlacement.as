@@ -304,7 +304,8 @@ void onInit(CBlob@ this)
 	this.addCommandID("placeBlob");
 	this.addCommandID("repairBlob");
 	this.addCommandID("rotateBlob");
-	this.addCommandID("rotateBlobClient");  // Waffle: Client side building
+	this.addCommandID("rotateBlobClient");   // Waffle: Client side building
+	this.addCommandID("placeBlobRejected");  // Waffle: --
 
 	this.set_u16("build_angle", 0);
 
@@ -508,12 +509,14 @@ void onTick(CBlob@ this)
 				}
 				else
 				{
+					Vec2f ghostTilePos = map.getTileSpacePosition(bc.tileAimPos);
+					params.write_Vec2f(ghostTilePos);
 					this.SendCommand(this.getCommandID("placeBlob"), params);
 					AddGhostBlock(
 						0,
 						block.name,
 						block.icon,
-						map.getTileSpacePosition(bc.tileAimPos),
+						ghostTilePos,
 						Texture::width(block.icon) / 2,
 						block.noRotate ? 0 : this.get_u16("build_angle"),
 						block.name == "seed" ? this.isFacingLeft() : false,
@@ -663,6 +666,29 @@ void onRender(CSprite@ this)
 
 void onCommand(CBlob@ this, u8 cmd, CBitStream @params)
 {
+	if (isClient())
+	{
+		if (cmd == this.getCommandID("rotateBlobClient"))
+		{
+			u16 angle;
+			if (!params.saferead_u16(angle)) return;
+
+			// Waffle: Client side block selection
+			if (this.isMyPlayer()) return;
+
+			this.set_u16("build_angle", angle);
+		}
+		else if (cmd == this.getCommandID("placeBlobRejected"))
+		{
+			if (!this.isMyPlayer()) return;
+
+			Vec2f ghostTilePos;
+			if (!params.saferead_Vec2f(ghostTilePos)) return;
+
+			RejectGhostBlock(ghostTilePos);
+		}
+		return;
+	}
 	if (!isServer()) return;
 
 	// Waffle: Client side building
@@ -671,18 +697,6 @@ void onCommand(CBlob@ this, u8 cmd, CBitStream @params)
 
 	CBlob@ caller = callerp.getBlob();
 	if (caller !is this) return;
-
-	if (isClient() && cmd == this.getCommandID("rotateBlobClient"))
-	{
-		u16 angle;
-		if (!params.saferead_u16(angle)) return;
-
-		// Waffle: Client side block selection
-		if (this.isMyPlayer()) return;
-
-		this.set_u16("build_angle", angle);
-		return;
-	}
 
 	if (cmd == this.getCommandID("rotateBlob"))
 	{
@@ -705,6 +719,10 @@ void onCommand(CBlob@ this, u8 cmd, CBitStream @params)
 		Vec2f aimpos;
 		if (!params.saferead_Vec2f(aimpos)) return;
 		
+		// Waffle: Client side building
+		Vec2f ghostTilePos;
+		if (!params.saferead_Vec2f(ghostTilePos)) return;
+		
 		if (PlaceBlob(this, block, aimpos))
 		{
 			CPlayer@ p = this.getPlayer();
@@ -712,6 +730,10 @@ void onCommand(CBlob@ this, u8 cmd, CBitStream @params)
             {
                 GE_BuildBlob(p.getNetworkID(), block.name); // gameplay event for coins
             }
+		}
+		else  // Waffle: Client side building
+		{
+			server_RejectGhostBlock(this, this.getCommandID("placeBlobRejected"), ghostTilePos);
 		}
 
 	}

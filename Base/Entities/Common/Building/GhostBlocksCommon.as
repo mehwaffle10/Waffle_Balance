@@ -1,7 +1,7 @@
 
 
 const string GHOST_BLOCKS = "client_ghost_blocks";
-const u16 GHOST_LIFESPAN = 500;
+const u16 GHOST_LIFESPAN = 90;
 const SColor GHOST_COLOR = SColor(120, 255, 255, 255);
 
 Vertex[] v_raw;
@@ -208,4 +208,26 @@ u16 getTotalGhostBlockCost(string blobName)
 		if (blobName == "mat_stone") sum += block.stoneCost;
 	}
 	return sum;
+}
+
+void RejectGhostBlock(Vec2f tilePos)
+{
+    GhostBlocks@ ghostBlocks = getGhostBlocks();
+    for (u8 i = 0; i < ghostBlocks.blocks.length; i++)
+    {
+        GhostBlock@ block = ghostBlocks.blocks[i];
+        if (block is null || block.tilePos != tilePos) continue;
+        ghostBlocks.blocks.removeAt(i);
+        return;
+    }
+}
+
+void server_RejectGhostBlock(CBlob@ this, const u8 cmd, Vec2f ghostTilePos)
+{
+    CPlayer@ player = this.getPlayer();
+    if (player is null) return;
+
+    CBitStream params;
+    params.write_Vec2f(ghostTilePos);
+    this.server_SendCommandToPlayer(cmd, params, player);
 }
