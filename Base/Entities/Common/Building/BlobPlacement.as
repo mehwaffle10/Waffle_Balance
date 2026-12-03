@@ -663,7 +663,15 @@ void onRender(CSprite@ this)
 
 void onCommand(CBlob@ this, u8 cmd, CBitStream @params)
 {
+	if (!isServer()) return;
+
 	// Waffle: Client side building
+	CPlayer@ callerp = getNet().getActiveCommandPlayer();
+	if (callerp is null) return;
+
+	CBlob@ caller = callerp.getBlob();
+	if (caller !is this) return;
+
 	if (isClient() && cmd == this.getCommandID("rotateBlobClient"))
 	{
 		u16 angle;
@@ -676,18 +684,8 @@ void onCommand(CBlob@ this, u8 cmd, CBitStream @params)
 		return;
 	}
 
-	if (!isServer()) return;
-
 	if (cmd == this.getCommandID("rotateBlob"))
 	{
-		CPlayer@ callerp = getNet().getActiveCommandPlayer();
-		if (callerp is null) return;
-
-		CBlob@ caller = callerp.getBlob();
-		if (caller is null) return;
-
-		if (caller !is this) return;
-
 		u16 angle;
 		if (!params.saferead_u16(angle) || angle % 90 != 0 || angle >= 360) return;  // Waffle: Clamp rotations
 
