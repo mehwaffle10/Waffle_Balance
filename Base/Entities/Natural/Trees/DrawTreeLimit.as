@@ -10,7 +10,7 @@ void onRender(CRules@ this)
     CBlob@ player = getLocalPlayerBlob();
     if (map is null || driver is null || player is null) return;
     CBlob@ carried = player.getCarriedBlob();
-    if (carried is null) return;
+    if (!isTreeSeed(carried)) return;
 
     CBlob@[] blobs, seeds;
     getBlobsByTag("tree", blobs);
