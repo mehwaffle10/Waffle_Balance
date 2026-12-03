@@ -34,6 +34,7 @@ DISCLAIMER: Developed without compatibility with other mods in mind, so there's 
 - Increased move speed on ladders
     - Velocity decay decreased from 95% to 75%
     - Diagonal move force reduced by 15%
+- Player nametags and hearts blur less when moving
 
 ### Flag Room
 - Increased size from 3x5 to 5x6
@@ -67,6 +68,14 @@ DISCLAIMER: Developed without compatibility with other mods in mind, so there's 
 	- Backwall delay halved of base
 	- Blob delay no longer double base
 - Double damage for digging wood or stone (3 hits for wood block, 4 for stone block)
+- Building is now client sided
+	- No delay when swapping blocks
+	- Can build off temporary ghost blocks instead of waiting for the server
+- Can now place blocks while holding an item
+	- Picking up a drill, bucket, or tree seed deselect build block
+	- Activateables take priority over rotation
+	- Crates will keep your block active when getting in and out
+	- Vehicles will deselect build block
 - Moss backwall is now treated like stone backwall
 - Repairing blobs will no longer replace healthy stone backwall behind
 - Now prioritizes players over blocks behind them when attacking
@@ -679,3 +688,5 @@ DISCLAIMER: Developed without compatibility with other mods in mind, so there's 
 - Now show tree limit and growth height around existing trees and saplings while held
 - Can no longer place blocks on top of them when placed with left click
 - Turn into trees in 500 ticks
+- Can be placed by all classes
+	- Will automatically take another seed out of your inventory if possible
