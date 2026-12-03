@@ -1,7 +1,10 @@
 
-#include "canGrow.as"  // Waffle: Use the proper function instead of copy pasting it
+#include "canGrow.as"     // Waffle: Use the proper function instead of copy pasting it
+#include "BuildBlock.as"         // Waffle: Client side building
+#include "GhostBlocksCommon.as"  // Waffle: --
 
 const f32 MAX_BUILD_LENGTH = 4.0f;
+const Vec2f HELD_BUILD_BLOCK_OFFSET = Vec2f(5, 1);
 
 shared class BlockCursor
 {
@@ -43,20 +46,20 @@ bool canPlaceNextTo(CMap@ map, const Tile &in tile)
 	return tile.support > 0;
 }
 
-bool isBuildableAtPos(CBlob@ this, Vec2f p, TileType buildTile, CBlob @blob, bool &out sameTile)
+// Waffle: Client side building
+bool hasTileAnchor(CMap@ map, const int offset)
 {
-	f32 radius = 0.0f;
+    return map.isTileBackgroundNonEmpty(map.getTile(offset))        ||
+		canPlaceNextTo(map, map.getTile(offset - 1))                ||
+		canPlaceNextTo(map, map.getTile(offset + 1))                ||
+		canPlaceNextTo(map, map.getTile(offset - map.tilemapwidth)) ||
+		canPlaceNextTo(map, map.getTile(offset + map.tilemapwidth));
+}
+
+bool isBuildableAtPos(CBlob@ this, Vec2f p, BuildBlock@ block, bool &out sameTile)  // Waffle: Client side building
+{
 	CMap@ map = this.getMap();
 	sameTile = false;
-
-	if (blob is null) // BLOCKS
-	{
-		radius = map.tilesize;
-	}
-	else // BLOB
-	{
-		radius = blob.getRadius();
-	}
 
 	//check height + edge proximity
 	if (p.y < 2 * map.tilesize ||
@@ -67,7 +70,7 @@ bool isBuildableAtPos(CBlob@ this, Vec2f p, TileType buildTile, CBlob @blob, boo
 	}
 
 	// tilemap check
-	const bool buildSolid = (map.isTileSolid(buildTile) || (blob !is null && blob.isCollidable()));
+	const bool buildSolid = (map.isTileSolid(block.tile) || (block.tile == 0 && block.collides));
 	Vec2f tilespace = map.getTileSpacePosition(p);
 	const int offset = map.getTileOffsetFromTileSpace(tilespace);
 	Tile backtile = map.getTile(offset);
@@ -76,7 +79,7 @@ bool isBuildableAtPos(CBlob@ this, Vec2f p, TileType buildTile, CBlob @blob, boo
 	Tile up = map.getTile(offset - map.tilemapwidth);
 	Tile down = map.getTile(offset + map.tilemapwidth);
 
-	if (buildTile > 0 && buildTile < 255 && blob is null && buildTile == map.getTile(offset).type)
+	if (block.tile > 0 && block.tile < 255 && block.tile == map.getTile(offset).type)
 	{
 		sameTile = true;
 		return false;
@@ -87,16 +90,16 @@ bool isBuildableAtPos(CBlob@ this, Vec2f p, TileType buildTile, CBlob @blob, boo
 		return false;
 	}
 
-	if ((buildTile == CMap::tile_wood && backtile.type >= CMap::tile_wood_d1 && backtile.type <= CMap::tile_wood_d0) ||
-			(buildTile == CMap::tile_castle && backtile.type >= CMap::tile_castle_d1 && backtile.type <= CMap::tile_castle_d0))
+	if ((block.tile == CMap::tile_wood && backtile.type >= CMap::tile_wood_d1 && backtile.type <= CMap::tile_wood_d0) ||
+			(block.tile == CMap::tile_castle && backtile.type >= CMap::tile_castle_d1 && backtile.type <= CMap::tile_castle_d0))
 	{
 		//repair like tiles
 	}
-	else if (buildTile == CMap::tile_castle && backtile.type >= CMap::tile_wood && backtile.type <= CMap::tile_wood_d0 && !map.isInFire(p))
+	else if (block.tile == CMap::tile_castle && backtile.type >= CMap::tile_wood && backtile.type <= CMap::tile_wood_d0 && !map.isInFire(p))
 	{
 		// can build stone on wood when not on fire, do nothing
 	}
-	else if ((buildTile == CMap::tile_wood_back || buildTile == CMap::tile_castle_back) && 
+	else if ((block.tile == CMap::tile_wood_back || block.tile == CMap::tile_castle_back) && 
 			 (backtile.type == CMap::tile_castle_back || backtile.type >= CMap::tile_castle_back_moss && backtile.type <= 231))  // Waffle: Also protect moss backwall
 	{
 		//cant build wood on stone background
@@ -114,151 +117,131 @@ bool isBuildableAtPos(CBlob@ this, Vec2f p, TileType buildTile, CBlob @blob, boo
 		}
 	}
 
-	if (
-		!map.isTileBackgroundNonEmpty(backtile) &&      // can put against background
-		!(                                              // can put sticking next to something
-			canPlaceNextTo(map, left) ||
-			canPlaceNextTo(map, right) ||
-			canPlaceNextTo(map, up) ||
-			canPlaceNextTo(map, down)
-		)
-	)
+	// Waffle: Client side building
+	if (!hasGhostSupport(tilespace) && !hasTileAnchor(map, offset))
 	{
 		return false;
 	}
 
 	// no blocking actors?
-	if (blob is null || !blob.hasTag("ignore blocking actors"))
+	CBlob@ carried = this.getCarriedBlob();
+	bool isLadder = block.name == "ladder";
+	bool isSpikes = block.name == "spikes";
+	bool isDoor = block.name == "wooden_door" || block.name == "stone_door" || block.name == "bridge";
+	bool isPlatform = block.name == "wooden_platform" || block.name == "bridge";
+	bool isSeed = carried !is null && carried.getName() == "seed";
+	Vec2f middle = p;
+
+	s32 x = Maths::Floor(p.x);
+	x /= map.tilesize;
+	s32 y = Maths::Floor(p.y);
+	y /= map.tilesize;
+
+	CBlob@[] blobsAtPos;
+
+	// repairing blobs
+	if (map.getBlobsAtPosition(Vec2f(p.x, p.y), @blobsAtPos) && (isDoor || isPlatform))
 	{
-		bool isLadder = false;
-		bool isSpikes = false;
-		bool isDoor = false;
-		bool isPlatform = false;
-		bool isSeed = false;
-
-		if (blob !is null)
+		for (uint i = 0; i < blobsAtPos.length; i++)
 		{
-			const string bname = blob.getName();
-			isLadder = bname == "ladder";
-			isSpikes = bname == "spikes";
-			isDoor = bname == "wooden_door" || bname == "stone_door" || bname == "bridge";
-			isPlatform = bname == "wooden_platform";
-			isSeed = bname == "seed";
-		}
-
-		Vec2f middle = p;
-
-		s32 x = Maths::Floor(p.x);
-		x /= map.tilesize;
-		s32 y = Maths::Floor(p.y);
-		y /= map.tilesize;
-
-		CBlob@[] blobsAtPos;
-
-		// repairing blobs
-		if (map.getBlobsAtPosition(Vec2f(p.x, p.y), @blobsAtPos) && blob !is null && (isDoor || isPlatform))
-		{
-			for (uint i = 0; i < blobsAtPos.length; i++)
-			{
-				CBlob@ blobAtPos = blobsAtPos[i];
-				if (blobAtPos.getName() == blob.getName() && 
-					blobAtPos.getTeamNum() == blob.getTeamNum() && 
-					blobAtPos.getHealth() != blobAtPos.getInitialHealth()) 
-				{	
-					return true;
-				}
+			CBlob@ blobAtPos = blobsAtPos[i];
+			if (blobAtPos.getName() == block.name && 
+				(blobAtPos.getTeamNum() == this.getTeamNum() || blobAtPos.getTeamNum() == 255) &&  // Waffle: Allow repairing platforms
+				blobAtPos.getHealth() != blobAtPos.getInitialHealth()) 
+			{	
+				return true;
 			}
 		}
+	}
 
-        // Waffle: Add no solids and no blobs
-		CMap::Sector@[] sectors;
-		map.getSectorsAtPosition(middle, sectors);
-		bool no_build_sector = false;
-		for (u8 i = 0; i < sectors.length; i++)
+	// Waffle: Add no solids and no blobs
+	CMap::Sector@[] sectors;
+	map.getSectorsAtPosition(middle, sectors);
+	bool no_build_sector = false;
+	for (u8 i = 0; i < sectors.length; i++)
+	{
+		if (sectors[i] !is null && sectors[i].name == "no build")
 		{
-			if (sectors[i] !is null && sectors[i].name == "no build")
+			if (isPlatform)
 			{
-				if (blob !is null && blob.isPlatform())
-				{
-					CBlob@ owner = getBlobByNetworkID(sectors[i].ownerID);
-					if (owner is null || !(owner.hasTag("tree") || owner.hasTag("scenary")))
-					{
-						no_build_sector = true;
-						break;
-					}
-				}
-				else
+				CBlob@ owner = getBlobByNetworkID(sectors[i].ownerID);
+				if (owner is null || !(owner.hasTag("tree") || owner.hasTag("scenary")))
 				{
 					no_build_sector = true;
 					break;
 				}
 			}
+			else
+			{
+				no_build_sector = true;
+				break;
+			}
 		}
-        const bool no_build  = !isLadder && (buildSolid || isSpikes || isDoor || isPlatform) && no_build_sector;
-        const bool no_solids = buildSolid && map.getSectorAtPosition(middle, "no solids") !is null;
-        const bool no_blobs  = blob !is null && map.getSectorAtPosition(middle, "no blobs") !is null;
-        const bool has_adjacent = map.isTileSolid(up) || map.isTileSolid(down) || map.isTileSolid(left) || map.isTileSolid(right);
-		if (!isSeed && (no_build || (!isSpikes || has_adjacent) && (no_solids || no_blobs)))  // Waffle: Allow spike dropping at the top of the map
+	}
+	const bool no_build  = !isLadder && (buildSolid || isSpikes || isDoor || isPlatform) && no_build_sector;
+	const bool no_solids = buildSolid && map.getSectorAtPosition(middle, "no solids") !is null;
+	const bool no_blobs  = block.tile == 0 && map.getSectorAtPosition(middle, "no blobs") !is null;
+	const bool has_adjacent = map.isTileSolid(up) || map.isTileSolid(down) || map.isTileSolid(left) || map.isTileSolid(right);
+	if (!isSeed && (no_build || (!isSpikes || has_adjacent) && (no_solids || no_blobs)))  // Waffle: Allow spike dropping at the top of the map
+	{
+		return false;
+	}
+
+	//if (blob is null)
+	//middle += Vec2f(map.tilesize*0.5f, map.tilesize*0.5f);
+	if (!isLadder)
+	{
+		const string name = block.name;
+		CBlob@[] blobsInRadius;
+		if (map.getBlobsInRadius(middle, buildSolid ? map.tilesize : 0.0f, @blobsInRadius))
 		{
-			return false;
+			for (uint i = 0; i < blobsInRadius.length; i++)
+			{
+				CBlob @b = blobsInRadius[i];
+				if (!b.isAttached())
+				{
+					if (block.tile == 0 || buildSolid)
+					{
+						if (b is this && b.getName() == "spikes") continue;
+
+						Vec2f bpos = b.getPosition();
+
+						bool cantBuild = isBlocking(b) || isSeed && b.getName() == "seed";  // Waffle: Prevent seeds from being placed on each other
+						bool buildingOnTeam = isDoor && (b.getTeamNum() == this.getTeamNum() || b.getTeamNum() == 255) && !b.getShape().isStatic() && this !is b;
+						bool ladderBuild = isLadder && !b.getShape().isStatic();
+
+						// cant place on any other blob
+						if (!ladderBuild &&
+							!buildingOnTeam &&
+							cantBuild &&
+							!b.hasTag("dead") &&
+							!b.hasTag("material") &&
+							!b.hasTag("projectile") &&
+							!(isSeed && (b.hasTag("building") || !b.getShape().isStatic())) &&  // Waffle: Allow placing seeds on building and non-static blobs
+							!(isPlatform && b.hasTag("tree")))  // Waffle: Allow building platforms on trees 
+						{
+							f32 angle_decomp = Maths::FMod(Maths::Abs(b.getAngleDegrees()), 180.0f);
+							bool rotated = angle_decomp > 45.0f && angle_decomp < 135.0f;
+							f32 width = rotated ? b.getHeight() : b.getWidth();
+							f32 height = rotated ? b.getWidth() : b.getHeight();
+							if ((middle.x > bpos.x - width * 0.5f) && (middle.x < bpos.x + width * 0.5f)
+								&& (middle.y > bpos.y - height * 0.5f) && (middle.y < bpos.y + height * 0.5f))
+							{
+								return false;
+							}
+						}
+					}
+				}
+			}
 		}
+	}
 
-		//if (blob is null)
-		//middle += Vec2f(map.tilesize*0.5f, map.tilesize*0.5f);
-        if (!isLadder)
-        {
-            const string name = blob !is null ? blob.getName() : "";
-            CBlob@[] blobsInRadius;
-            if (map.getBlobsInRadius(middle, buildSolid ? map.tilesize : 0.0f, @blobsInRadius))
-            {
-                for (uint i = 0; i < blobsInRadius.length; i++)
-                {
-                    CBlob @b = blobsInRadius[i];
-                    if (!b.isAttached() && b !is blob)
-                    {
-                        if (blob !is null || buildSolid)
-                        {
-                            if (b is this && b.getName() == "spikes") continue;
+	if (isSeed)
+	{
+		// from canGrow.as
+		return canGrowAt(carried, p, true);  // Waffle: Use the proper function instead of copy pasting it
+		// return (map.isTileGround(map.getTile(p + Vec2f(0, 8)).type));
 
-                            Vec2f bpos = b.getPosition();
-
-                            bool cantBuild = isBlocking(b) || isSeed && b.getName() == "seed";  // Waffle: Prevent seeds from being placed on each other
-                            bool buildingOnTeam = isDoor && (b.getTeamNum() == this.getTeamNum() || b.getTeamNum() == 255) && !b.getShape().isStatic() && this !is b;
-                            bool ladderBuild = isLadder && !b.getShape().isStatic();
-
-                            // cant place on any other blob
-                            if (!ladderBuild &&
-                                !buildingOnTeam &&
-                                cantBuild &&
-                                !b.hasTag("dead") &&
-                                !b.hasTag("material") &&
-                                !b.hasTag("projectile") &&
-                                !(isSeed && (b.hasTag("building") || !b.getShape().isStatic())) &&  // Waffle: Allow placing seeds on building and non-static blobs
-								!(blob !is null && blob.isPlatform() && b.hasTag("tree")))  // Waffle: Allow building platforms on trees 
-                            {
-                                f32 angle_decomp = Maths::FMod(Maths::Abs(b.getAngleDegrees()), 180.0f);
-                                bool rotated = angle_decomp > 45.0f && angle_decomp < 135.0f;
-                                f32 width = rotated ? b.getHeight() : b.getWidth();
-                                f32 height = rotated ? b.getWidth() : b.getHeight();
-                                if ((middle.x > bpos.x - width * 0.5f) && (middle.x < bpos.x + width * 0.5f)
-                                    && (middle.y > bpos.y - height * 0.5f) && (middle.y < bpos.y + height * 0.5f))
-                                {
-                                    return false;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-		if (isSeed)
-		{
-			// from canGrow.as
-			return canGrowAt(blob, p, true);  // Waffle: Use the proper function instead of copy pasting it
-			// return (map.isTileGround(map.getTile(p + Vec2f(0, 8)).type));
-
-		}
 	}
 
 	return true;

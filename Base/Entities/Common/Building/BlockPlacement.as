@@ -2,16 +2,18 @@
 #include "BuildBlock.as"
 #include "Requirements.as"
 #include "GameplayEventsCommon.as";
+#include "GhostBlocksCommon.as"  // Waffle: Client side building
+#include "SmoothPositioning.as"  // Waffle: Smooth tile rendering
 
 // Called server side
-void PlaceBlock(CBlob@ this, u8 index, Vec2f cursorPos)
+bool PlaceBlock(CBlob@ this, u8 index, Vec2f cursorPos)
 {
-	BuildBlock @bc = getBlockByIndex(this, index);
+	BuildBlock@ bc = getBlockByIndex(this, index);
 
 	if (bc is null)
 	{
 		warn("BuildBlock is null " + index);
-		return;
+		return false;
 	}
 
 	string name = "Blob " + this.getName();
@@ -51,7 +53,11 @@ void PlaceBlock(CBlob@ this, u8 index, Vec2f cursorPos)
 		{
 			GE_BuildBlock(p.getNetworkID(), bc.tile); // gameplay event for coins
 		}
+
+		return true;
 	}
+
+	return false;
 }
 
 // Returns true if pos is valid
@@ -84,7 +90,7 @@ bool serverTileCheck(CBlob@ blob, u8 tileIndex, Vec2f cursorPos)
 
 	// Is our tile solid and are we trying to place it into a no build area
     // Waffle: Prevent blocks in no solids zone
-    BuildBlock @blockToPlace = getBlockByIndex(blob, tileIndex);   
+    BuildBlock@ blockToPlace = getBlockByIndex(blob, tileIndex);   
 	if (map.isTileSolid(blockToPlace.tile))
 	{
 		pos = cursorPos + Vec2f(map.tilesize * 0.5f, map.tilesize * 0.5f);
@@ -113,104 +119,105 @@ void onInit(CBlob@ this)
 	AddCursor(this);
 	SetupBuildDelay(this);
 	this.addCommandID("placeBlock");
+	this.addCommandID("placeBlockRejected");
 
+	this.getCurrentScript().runFlags |= Script::tick_not_ininventory;  // Waffle: Client side building
 	this.getCurrentScript().runFlags |= Script::tick_not_attached;
-	this.getCurrentScript().runFlags |= Script::tick_myplayer;
+	// this.getCurrentScript().runFlags |= Script::tick_myplayer;  // Waffle: Client side building
 	this.getCurrentScript().removeIfTag = "dead";
 }
 
 void onTick(CBlob@ this)
 {
-	if (this.isInInventory())
-	{
-		return;
-	}
-
-	//don't build with menus open
-	if (getHUD().hasMenus())
-	{
-		return;
-	}
-
-	CBlob @carryBlob = this.getCarriedBlob();
-	if (carryBlob !is null)
-	{
-		return;
-	}
-
-	if (isBuildDelayed(this))
-	{
-		return;
-	}
-
+	// Waffle: Client side building
 	BlockCursor @bc;
 	this.get("blockCursor", @bc);
-	if (bc is null)
+	if (bc is null) return;
+
+	TileType buildtile = this.get_TileType("buildtile");
+	if (buildtile == 0)
 	{
+		bc.blockActive = false;
 		return;
 	}
 
+	CMap@ map = this.getMap();
+	u8 blockIndex = getBlockIndexByTile(this, buildtile);
+	BuildBlock@ block = getBlockByIndex(this, blockIndex);
+
+	// Waffle: Client side building
+	if (isClient())
+	{
+		bc.missing.Clear();
+		bc.hasReqs = block !is null && hasRequirements(this.getInventory(), block.reqs, bc.missing, not block.buildOnGround);
+	}
+
+	if (!this.isMyPlayer()) return;
+	//////////// ONLY MYPLAYER STUFF BEYOND THIS LINE ////////////
+	if (block is null) return;
+
+	//don't build with menus open
+	if (getHUD().hasMenus()) return;
+	if (isBuildDelayed(this)) return;
+
 	SetTileAimpos(this, bc);
-	// check buildable
 	bc.buildable = false;
 	bc.supported = false;
-	bc.hasReqs = false;
-	TileType buildtile = this.get_TileType("buildtile");
+	bc.blockType = buildtile;  // Waffle: Add specific type
+	bc.blockActive = true;
+	bc.blobActive = false;
 
-	if (buildtile > 0)
+	if (bc.cursorClose)
 	{
-        bc.blockType = buildtile;  // Waffle: Add specific type
-		bc.blockActive = true;
-		bc.blobActive = false;
-		CMap@ map = this.getMap();
-		u8 blockIndex = getBlockIndexByTile(this, buildtile);
-		BuildBlock @block = getBlockByIndex(this, blockIndex);
-		if (block !is null)
-		{
-			bc.missing.Clear();
-			bc.hasReqs = hasRequirements(this.getInventory(), block.reqs, bc.missing, not block.buildOnGround);
-		}
-
-		if (bc.cursorClose)
-		{
-			Vec2f halftileoffset(map.tilesize * 0.5f, map.tilesize * 0.5f);
-			bc.buildableAtPos = isBuildableAtPos(this, bc.tileAimPos + halftileoffset, buildtile, null, bc.sameTileOnBack);
-			//printf("bc.buildableAtPos " + bc.buildableAtPos );
-			bc.rayBlocked = isBuildRayBlocked(this.getPosition(), bc.tileAimPos + halftileoffset, bc.rayBlockedPos);
-			bc.buildable = bc.buildableAtPos && !bc.rayBlocked;
-
-			bc.supported = bc.buildable && map.hasSupportAtPos(bc.tileAimPos);
-		}
-
-		// place block
-
-		if (!getHUD().hasButtons() && this.isKeyPressed(key_action1))
-		{
-			if (bc.cursorClose && bc.buildable && bc.supported)
-			{
-				CBitStream params;
-				params.write_u8(blockIndex);
-				//params.write_Vec2f(bc.tileAimPos);
-				params.write_Vec2f(this.getAimPos()); // we're gonna send the aimpos and double-check range on server for safety
-				this.SendCommand(this.getCommandID("placeBlock"), params);
-				u32 delay = getCurrentBuildDelay(this);
-                // Waffle: Build backwall faster
-                if (buildtile == CMap::tile_castle_back || buildtile == CMap::tile_wood_back)
-                {
-                    delay /= 2;
-                }
-				SetBuildDelay(this, block.tile < 255 ? delay : delay / 3);
-				bc.blockActive = false;
-			}
-			else if (this.isKeyJustPressed(key_action1) && !bc.sameTileOnBack)
-			{
-				this.getSprite().PlaySound("NoAmmo.ogg", 0.5);
-			}
-		}
+		Vec2f tilePos = bc.tileAimPos / map.tilesize;  // Waffle: Client side building
+		Vec2f halftileoffset(map.tilesize * 0.5f, map.tilesize * 0.5f);
+		bc.buildableAtPos = isBuildableAtPos(this, bc.tileAimPos + halftileoffset, block, bc.sameTileOnBack) && !isGhostBlocked(tilePos);  // Waffle: Client side building
+		//printf("bc.buildableAtPos " + bc.buildableAtPos );
+		bc.rayBlocked = isBuildRayBlocked(this.getPosition(), bc.tileAimPos + halftileoffset, bc.rayBlockedPos);
+		bc.buildable = bc.buildableAtPos && !bc.rayBlocked;
+		bc.supported = bc.buildable && (map.hasSupportAtPos(bc.tileAimPos) || hasGhostSupport(tilePos));  // Waffle: Client side building
 	}
-	else
+
+	// place block
+
+	if (!getHUD().hasButtons() && this.isKeyPressed(key_action1))
 	{
-		bc.blockActive = false;
+		if (bc.hasReqs && bc.cursorClose && bc.buildable && bc.supported)
+		{
+			Vec2f ghostTilePos = map.getTileSpacePosition(bc.tileAimPos);  // Waffle: Client side building
+			CBitStream params;
+			params.write_u8(blockIndex);
+			//params.write_Vec2f(bc.tileAimPos);
+			params.write_Vec2f(this.getAimPos()); // we're gonna send the aimpos and double-check range on server for safety
+			params.write_Vec2f(ghostTilePos);
+			this.SendCommand(this.getCommandID("placeBlock"), params);
+			u32 delay = getCurrentBuildDelay(this);
+			// Waffle: Build backwall faster
+			if (buildtile == CMap::tile_castle_back || buildtile == CMap::tile_wood_back)
+			{
+				delay /= 2;
+			}
+			SetBuildDelay(this, block.tile < 255 ? delay : delay / 3);
+			bc.blockActive = false;
+
+			// Waffle: Client side building
+			AddGhostBlock(
+				block.tile,
+				block.name,
+				block.icon,
+				ghostTilePos,
+				map.tilesize / 2,
+				0,
+				false,
+				1,
+				getRequiredQuantity(block.reqs, "blob", "mat_wood"),
+				getRequiredQuantity(block.reqs, "blob", "mat_stone")
+			);
+		}
+		else if (this.isKeyJustPressed(key_action1) && !bc.sameTileOnBack)
+		{
+			this.getSprite().PlaySound("NoAmmo.ogg", 0.5);
+		}
 	}
 }
 
@@ -218,34 +225,35 @@ void onTick(CBlob@ this)
 
 void onInit(CSprite@ this)
 {
-	this.getCurrentScript().runFlags |= Script::tick_not_attached;
-	this.getCurrentScript().runFlags |= Script::tick_myplayer;
+	// Waffle: Client side building
+	// this.getCurrentScript().runFlags |= Script::tick_not_attached;
+	// this.getCurrentScript().runFlags |= Script::tick_myplayer;
+	this.getCurrentScript().tickIfTag = "HoldingBuildBlock";
 	this.getCurrentScript().removeIfTag = "dead";
 }
 
 void onRender(CSprite@ this)
 {
 	CBlob@ blob = this.getBlob();
-	if (getHUD().hasButtons())
+	
+	// Waffle: Allow showing when holding pickup
+	if (blob.isKeyPressed(key_action2))  // || blob.isKeyPressed(key_pickup))   //hack: dont show when builder is attacking
 	{
 		return;
 	}
 
-	if (blob.isKeyPressed(key_action2) || blob.isKeyPressed(key_pickup))   //hack: dont show when builder is attacking
+	// Waffle: Client side building
+	if (blob.get_u8("buildblob") != 255)
 	{
 		return;
 	}
 
-	CBlob @carryBlob = blob.getCarriedBlob();
-	if (carryBlob !is null)
-	{
-		return;
-	}
+	// if (isBuildDelayed(blob))  // Waffle: Client side building
+	// {
+	// 	return;
+	// }
 
-	if (isBuildDelayed(blob))
-	{
-		return;
-	}
+	if (blob.isAttached()) return;  // Waffle: Client side building
 
 	// draw a map block or other blob that snaps to grid
 	TileType buildtile = blob.get_TileType("buildtile");
@@ -255,53 +263,75 @@ void onRender(CSprite@ this)
 		CMap@ map = getMap();
 		BlockCursor @bc;
 		blob.get("blockCursor", @bc);
+		if (bc is null) return;
 
-		if (bc !is null)
+		// Waffle: Client side building
+		u8 blockIndex = getBlockIndexByTile(blob, buildtile);
+		BuildBlock@ buildBlock = getBlockByIndex(blob, blockIndex);
+		if (buildBlock !is null && bc.hasReqs)
 		{
-			if (bc.cursorClose && bc.hasReqs && bc.buildable)
+			Vec2f offset = HELD_BUILD_BLOCK_OFFSET;
+			offset.x *= blob.isFacingLeft() ? -1 : 1;
+
+			DrawGhostBlock(
+				buildBlock.icon,
+				smoothPos(blob) + offset,
+				map.tilesize / 2,
+				0.0f,
+				blob.isFacingLeft(),
+				SColor(255, 255, 255, 255),
+				true,
+				this.getZ() + 1.1f,
+				true
+			);
+		}
+
+		if (!blob.isMyPlayer()) return;
+		if (getHUD().hasButtons()) return;  // Waffle: Client side building
+		
+		if (bc.cursorClose && bc.hasReqs && bc.buildable)
+		{
+			SColor color;
+			Vec2f aimpos = bc.tileAimPos;
+
+			if (bc.buildable && bc.supported)
 			{
-				SColor color;
-				Vec2f aimpos = bc.tileAimPos;
+				color.set(255, 255, 255, 255);
+				map.DrawTile(aimpos, buildtile, color, getCamera().targetDistance, false);
+			}
+			else
+			{
+				// no support
+				color.set(255, 255, 46, 50);
+				const u32 gametime = getGameTime();
+				Vec2f offset(0.0f, -1.0f + 1.0f * ((gametime * 0.2f) % 8));
+				map.DrawTile(aimpos + offset, buildtile, color, getCamera().targetDistance, false);
 
-				if (bc.buildable && bc.supported)
+				if (gametime % 16 < 9)
 				{
-					color.set(255, 255, 255, 255);
-					map.DrawTile(aimpos, buildtile, color, getCamera().targetDistance, false);
-				}
-				else
-				{
-					// no support
-					color.set(255, 255, 46, 50);
-					const u32 gametime = getGameTime();
-					Vec2f offset(0.0f, -1.0f + 1.0f * ((gametime * 0.2f) % 8));
-					map.DrawTile(aimpos + offset, buildtile, color, getCamera().targetDistance, false);
-
-					if (gametime % 16 < 9)
+					Vec2f supportPos = aimpos + Vec2f(blob.isFacingLeft() ? map.tilesize : -map.tilesize, map.tilesize);
+					Vec2f point;
+					if (map.rayCastSolid(supportPos, supportPos + Vec2f(0.0f, map.tilesize * 32.0f), point))
 					{
-						Vec2f supportPos = aimpos + Vec2f(blob.isFacingLeft() ? map.tilesize : -map.tilesize, map.tilesize);
-						Vec2f point;
-						if (map.rayCastSolid(supportPos, supportPos + Vec2f(0.0f, map.tilesize * 32.0f), point))
+						const uint count = (point - supportPos).getLength() / map.tilesize;
+						for (uint i = 0; i < count; i++)
 						{
-							const uint count = (point - supportPos).getLength() / map.tilesize;
-							for (uint i = 0; i < count; i++)
-							{
-								map.DrawTile(supportPos + Vec2f(0.0f, map.tilesize * i), buildtile,
-								             SColor(255, 205, 16, 10),
-								             getCamera().targetDistance, false);
-							}
+							map.DrawTile(supportPos + Vec2f(0.0f, map.tilesize * i), buildtile,
+											SColor(255, 205, 16, 10),
+											getCamera().targetDistance, false);
 						}
 					}
 				}
 			}
-			else
-			{
-				f32 halfTile = map.tilesize / 2.0f;
-				Vec2f aimpos = blob.getAimPos() + getCamera().getInterpolationOffset();
-				Vec2f offset(-0.2f + 0.4f * (Maths::Sin(getGameTime() * 0.5f)), 0.0f);
-				map.DrawTile(Vec2f(aimpos.x - halfTile, aimpos.y - halfTile) + offset, buildtile,
-				             SColor(255, 255, 46, 50),
-				             getCamera().targetDistance, false);
-			}
+		}
+		else
+		{
+			f32 halfTile = map.tilesize / 2.0f;
+			Vec2f aimpos = blob.getAimPos() + getCamera().getInterpolationOffset();
+			Vec2f offset(-0.2f + 0.4f * (Maths::Sin(getGameTime() * 0.5f)), 0.0f);
+			map.DrawTile(Vec2f(aimpos.x - halfTile, aimpos.y - halfTile) + offset, buildtile,
+							SColor(255, 255, 46, 50),
+							getCamera().targetDistance, false);
 		}
 	}
 }
@@ -315,6 +345,9 @@ void onCommand(CBlob@ this, u8 cmd, CBitStream @params)
 
 		Vec2f aimpos;
 		if (!params.saferead_Vec2f(aimpos)) return;
+
+		Vec2f ghostTilePos;
+		if (!params.saferead_Vec2f(ghostTilePos)) return;
 
 		// convert aimpos to tileaimpos (on server this time);
 		Vec2f pos = this.getPosition();
@@ -336,11 +369,25 @@ void onCommand(CBlob@ this, u8 cmd, CBitStream @params)
 			tileaimpos = getMap().getTileWorldPosition(getMap().getTileSpacePosition(aimpos));
 		}
 
+		// Waffle: Client side building
 		// out of range
 		if (mouseLen >= getMaxBuildDistance(this))
 		{
+			server_RejectGhostBlock(this, this.getCommandID("placeBlockRejected"), ghostTilePos);
 			return;
 		} 
-		PlaceBlock(this, index, tileaimpos);
+		if (!PlaceBlock(this, index, tileaimpos))
+		{
+			server_RejectGhostBlock(this, this.getCommandID("placeBlockRejected"), ghostTilePos);
+		}
+	}
+	else if (cmd == this.getCommandID("placeBlockRejected") && isClient())
+	{
+		if (!this.isMyPlayer()) return;
+
+		Vec2f ghostTilePos;
+		if (!params.saferead_Vec2f(ghostTilePos)) return;
+
+		RejectGhostBlock(ghostTilePos);
 	}
 }

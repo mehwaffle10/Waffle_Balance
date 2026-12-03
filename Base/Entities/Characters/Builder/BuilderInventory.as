@@ -76,6 +76,57 @@ void onInit(CInventory@ this)
 	this.getCurrentScript().removeIfTag = "dead";
 }
 
+// Waffle: Client side building
+void SelectBuildBlock(CBitStream@ params)
+{
+	u8 i;
+	if (!params.saferead_u8(i)) return;
+
+	CBlob@ blob = getLocalPlayerBlob();
+	if (blob is null) return;
+
+	CInventory@ inventory = blob.getInventory();
+	if (inventory is null) return;
+
+	CBitStream serverParams;
+	serverParams.write_u8(i);
+
+	blob.SendCommand(blob.getCommandID("make block"), serverParams);
+	MakeBlockClient(blob, i);
+}
+
+// Waffle: Client side building
+void ClearSelection(CBitStream@ params)
+{
+	CBlob@ blob = getLocalPlayerBlob();
+	if (blob is null) return;
+
+	CInventory@ inventory = blob.getInventory();
+	if (inventory is null) return;
+
+	blob.SendCommand(blob.getCommandID("tool clear"));
+	ClearCarriedBlock(blob);;
+}
+
+// Waffle: Client side building
+void PageSelect(CBitStream@ params)
+{
+	u8 i;
+	if (!params.saferead_u8(i)) return;
+
+	CBlob@ blob = getLocalPlayerBlob();
+	if (blob is null) return;
+
+	CInventory@ inventory = blob.getInventory();
+	if (inventory is null) return;
+
+	CBitStream serverParams;
+	serverParams.write_u8(i);
+
+	blob.SendCommand(blob.getCommandID("page select"), serverParams);
+	PageSelectClient(blob, i);
+}
+
 void MakeBlocksMenu(CInventory@ this, const Vec2f &in INVENTORY_CE)
 {
 	CBlob@ blob = this.getBlob();
@@ -101,7 +152,8 @@ void MakeBlocksMenu(CInventory@ this, const Vec2f &in INVENTORY_CE)
 			string block_desc = getTranslatedString(b.description);
 			CBitStream params;
 			params.write_u8(i);
-			CGridButton@ button = menu.AddButton(b.icon, "\n" + block_desc, blob.getCommandID("make block"), params);
+			CGridButton@ button = menu.AddButton(b.icon, "\n" + block_desc, "BuilderInventory.as", "SelectBuildBlock", params);  // Waffle: Client side building
+			
 			if (button is null) continue;
 
 			button.selectOneOnClick = true;
@@ -117,8 +169,9 @@ void MakeBlocksMenu(CInventory@ this, const Vec2f &in INVENTORY_CE)
 				button.SetEnabled(false);
 			}
 
-			CBlob@ carryBlob = blob.getCarriedBlob();
-			if (carryBlob !is null && carryBlob.getName() == b.name)
+			// Waffle: Client side building
+			u8 blockIndex = blob.get_u8("buildblob");
+ 			if (blockIndex != 255 && blockIndex == i)
 			{
 				button.SetSelected(1);
 			}
@@ -135,7 +188,8 @@ void MakeBlocksMenu(CInventory@ this, const Vec2f &in INVENTORY_CE)
 		{
 			tool.SetCaptionEnabled(false);
 
-			CGridButton@ clear = tool.AddButton("$BUILDER_CLEAR$", "", blob.getCommandID("tool clear"), Vec2f(1, 1));
+			CBitStream params;
+			CGridButton@ clear = tool.AddButton("$BUILDER_CLEAR$", "", "BuilderInventory.as", "ClearSelection", Vec2f(1, 1), params);
 			if (clear !is null)
 			{
 				clear.SetHoverText(getTranslatedString("Stop building\n"));
@@ -157,7 +211,7 @@ void MakeBlocksMenu(CInventory@ this, const Vec2f &in INVENTORY_CE)
 			{
 				CBitStream params;
 				params.write_u8(i);
-				CGridButton@ button = index.AddButton("$"+PAGE_NAME[i]+"$", PAGE_NAME[i], blob.getCommandID("page select"), Vec2f(2, 1), params);
+				CGridButton@ button = index.AddButton("$"+PAGE_NAME[i]+"$", PAGE_NAME[i], "BuilderInventory.as", "PageSelect", Vec2f(2, 1), params);
 				if (button is null) continue;
 
 				button.selectOneOnClick = true;
@@ -201,11 +255,21 @@ void onCommand(CInventory@ this, u8 cmd, CBitStream@ params)
 		if (!blob.get(blocks_property, @blocks)) return;
 
 		u8 i;
-		if (!params.saferead_u8(i)) return; 
+		if (!params.saferead_u8(i)) return;
 
-		CBitStream sparams;
-		sparams.write_u8(i);
-		blob.SendCommand(blob.getCommandID("make block client"), sparams);
+		CAttachment@ attachments = blob.getAttachments();
+		CBlob@ held = attachments.getAttachedBlob("PICKUP");
+		if (held !is null && (held.getName() == "drill" || held.getName() == "bucket" || held.getName() == "seed"))
+		{
+			if (!blob.server_PutInInventory(held))
+			{
+				held.server_DetachFrom(blob);
+			}
+		}
+
+		CBitStream clientParams;
+		clientParams.write_u8(i);
+		blob.SendCommand(blob.getCommandID("make block client"), clientParams);
 
 		const u8 PAGE = blob.get_u8("build page");
 		if (blocks !is null && i >= 0 && i < blocks[PAGE].length)
@@ -217,77 +281,52 @@ void onCommand(CInventory@ this, u8 cmd, CBitStream@ params)
 				return;
 			}
 
-			CBlob@ carryBlob = blob.getCarriedBlob();
-			if (carryBlob !is null)
-			{
-				// check if this isn't what we wanted to create
-				if (carryBlob.getName() == block.name)
-				{
-					return;
-				}
+			// Waffle: Client side building
+			// CBlob@ carryBlob = getCarriedBuildBlock(blob);
+			// if (carryBlob !is null)
+			// {
+			// 	// check if this isn't what we wanted to create
+			// 	if (carryBlob.getName() == block.name)
+			// 	{
+			// 		return;
+			// 	}
 
-				if (carryBlob.hasTag("temp blob"))
-				{
-					carryBlob.Untag("temp blob");
-					carryBlob.server_Die();
-				}
-				else
-				{
-					// try put into inventory whatever was in hands
-					// creates infinite mats duplicating if used on build block, not great :/
-					if (!block.buildOnGround && !blob.server_PutInInventory(carryBlob))
-					{
-						carryBlob.server_DetachFromAll();
-					}
-				}
-			}
+			// 	if (carryBlob.hasTag("temp blob"))
+			// 	{
+			// 		carryBlob.Untag("temp blob");
+			// 		carryBlob.server_Die();
+			// 	}
+			// 	else
+			// 	{
+			// 		// try put into inventory whatever was in hands
+			// 		// creates infinite mats duplicating if used on build block, not great :/
+			// 		if (!block.buildOnGround && !blob.server_PutInInventory(carryBlob))
+			// 		{
+			// 			carryBlob.server_DetachFromAll();
+			// 		}
+			// 	}
+			// }
 
 			if (block.tile == 0)
 			{
+				blob.set_TileType("buildtile", block.tile);  // Waffle: Client side building
 				server_BuildBlob(blob, @blocks[PAGE], i);
 			}
 			else
 			{
+				blob.Tag("HoldingBuildBlock");   // Waffle: Client side building
+				blob.set_u8("buildblob", 255);   // Waffle: --
 				blob.set_TileType("buildtile", block.tile);
 			}
 		}
 	}
 	else if (cmd == blob.getCommandID("make block client") && isClient())
 	{
-		BuildBlock[][]@ blocks;
-		if (!blob.get(blocks_property, @blocks)) return;
-
 		u8 i;
-		if (!params.saferead_u8(i)) return; 
+		if (!params.saferead_u8(i)) return;
+		if (blob.isMyPlayer()) return;
 
-		const u8 PAGE = blob.get_u8("build page");
-		if (blocks !is null && i >= 0 && i < blocks[PAGE].length)
-		{
-			BuildBlock@ block = @blocks[PAGE][i];
-			bool canBuildBlock = canBuild(blob, @blocks[PAGE], i) && !isKnocked(blob);
-			if (!canBuildBlock)
-			{
-				if (blob.isMyPlayer())
-				{
-					blob.getSprite().PlaySound("/NoAmmo", 0.5);
-				}
-				return;
-			}
-
-			if (block.tile == 0)
-			{
-				server_BuildBlob(blob, @blocks[PAGE], i);
-			}
-			else
-			{
-				blob.set_TileType("buildtile", block.tile);
-			}
-
-			if (blob.isMyPlayer())
-			{
-				SetHelp(blob, "help self action", "builder", getTranslatedString("$Build$Build/Place  $LMB$"), "", 3);
-			}
-		}
+		MakeBlockClient(blob, i);
 	}
 	else if (cmd == blob.getCommandID("tool clear") && isServer())
 	{
@@ -300,11 +339,14 @@ void onCommand(CInventory@ this, u8 cmd, CBitStream@ params)
 
 		ClearCarriedBlock(blob);
 
-		blob.server_SendCommandToPlayer(blob.getCommandID("tool clear client"), callerp);
+		// Waffle: Client side building
+		CBitStream clientParams;
+		blob.SendCommand(blob.getCommandID("tool clear client"), clientParams);
 	}
 	else if (cmd == blob.getCommandID("tool clear client") && isClient())
 	{
-		blob.ClearGridMenus();
+		// Waffle: Client side building
+		if (blob.isMyPlayer()) return;
 
 		ClearCarriedBlock(blob);
 	}
@@ -319,29 +361,85 @@ void onCommand(CInventory@ this, u8 cmd, CBitStream@ params)
 
 		u8 page;
 		if (!params.saferead_u8(page)) return;
-
+		BuildBlock[][]@ blocks;
+		if (!blob.get(blocks_property, @blocks) || page >= blocks.length) return;
+		
 		blob.set_u8("build page", page);
 
 		ClearCarriedBlock(blob);
 
 		CBitStream sparams;
 		sparams.write_u8(page);
-		blob.server_SendCommandToPlayer(blob.getCommandID("page select client"), sparams, callerp);
+		blob.SendCommand(blob.getCommandID("page select client"), sparams);
 	}
 	else if (cmd == blob.getCommandID("page select client") && isClient())
 	{
 		u8 page;
 		if (!params.saferead_u8(page)) return;
+		if (blob.isMyPlayer()) return;
 
-		blob.ClearGridMenus();
-		blob.set_u8("build page", page);
+		PageSelectClient(blob, page);
+	}
+}
 
-		ClearCarriedBlock(blob);
+// Waffle: Client side building
+void MakeBlockClient(CBlob@ blob, u8 i)
+{
+	BuildBlock[][]@ blocks;
+	if (!blob.get(blocks_property, @blocks)) return;
 
-		if (blob is getLocalPlayerBlob())
+	const u8 PAGE = blob.get_u8("build page");
+	if (blocks !is null && i >= 0 && i < blocks[PAGE].length)
+	{
+		BuildBlock@ block = @blocks[PAGE][i];
+		bool canBuildBlock = canBuild(blob, @blocks[PAGE], i) && !isKnocked(blob);
+		if (!canBuildBlock)
 		{
-			blob.CreateInventoryMenu(blob.get_Vec2f("backpack position"));
+			if (blob.isMyPlayer())
+			{
+				blob.getSprite().PlaySound("/NoAmmo", 0.5);
+			}
+			return;
 		}
+
+		if (!block.buildOnGround)
+		{
+			blob.getSprite().PlaySound("/Pickup.ogg");
+		}
+		if (block.tile == 0)
+		{
+			blob.set_TileType("buildtile", block.tile);
+			if (!isServer())
+			{
+				server_BuildBlob(blob, @blocks[PAGE], i);
+			}
+		}
+		else
+		{
+			blob.Tag("HoldingBuildBlock");   // Waffle: Client side building
+			blob.set_u8("buildblob", 255);   // Waffle: --
+			blob.set_TileType("buildtile", block.tile);
+		}
+
+		if (blob.isMyPlayer())
+		{
+			SetHelp(blob, "help self action", "builder", getTranslatedString("$Build$Build/Place  $LMB$"), "", 3);
+		}
+	}
+}
+
+void PageSelectClient(CBlob@ blob, u8 page)
+{
+	BuildBlock[][]@ blocks;
+	if (!blob.get(blocks_property, @blocks) || page >= blocks.length) return;
+
+	blob.set_u8("build page", page);
+	ClearCarriedBlock(blob);
+
+	if (blob is getLocalPlayerBlob())
+	{
+		blob.ClearGridMenus();
+		blob.CreateInventoryMenu(blob.get_Vec2f("backpack position"));
 	}
 }
 
@@ -383,6 +481,8 @@ void onTick(CBlob@ this)
 				CBitStream params;
 				params.write_u8(blockBinds[i]);
 				this.SendCommand(this.getCommandID("make block"), params);
+
+				MakeBlockClient(this, blockBinds[i]);  // Waffle: Client side building
 			}
 		}
 	}
@@ -534,7 +634,7 @@ void onRender(CSprite@ this)
 							}
 						}
 					}
-					else if (blob.getCarriedBlob() is null || blob.getCarriedBlob().hasTag("temp blob")) // only display the red arrow while we are building
+					else if (blob.get_u8("buildblob") != 255) // only display the red arrow while we are building
 					{
 						const f32 maxDist = getMaxBuildDistance(blob) + 8.0f;
 						Vec2f norm = aimPos2D - myPos;

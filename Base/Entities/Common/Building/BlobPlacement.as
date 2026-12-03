@@ -7,94 +7,110 @@
 #include "GameplayEventsCommon.as";
 #include "Requirements.as"
 #include "RunnerTextures.as"
-#include "TreeLimitCommon.as"  // Waffle: Trees can be placed on buildings
+#include "TreeLimitCommon.as"    // Waffle: Trees can be placed on buildings
+#include "GhostBlocksCommon.as"  // Waffle: Client side building
+#include "BuilderCommon.as"      // Waffle: All classes can place trees
+#include "SmoothPositioning.as"  // Waffle: Smooth blob rendering
 
-bool PlaceBlob(CBlob@ this, CBlob@ blob, Vec2f cursorPos, bool repairing = false, CBlob@ repairBlob = null)
+const string DEFAULT_HANDS_OFFSET_PROP = "default pickup offset";  // Waffle: Cache default hands offset
+
+bool PlaceBlob(CBlob@ this, BuildBlock@ block, Vec2f cursorPos, bool repairing = false, CBlob@ repairBlob = null)
 {
-	if (blob !is null)
+	if (block is null) return false;
+
+	// convert aimpos to tileaimpos (on server this time);
+	Vec2f pos = this.getPosition();
+	Vec2f mouseNorm = cursorPos - pos;
+	f32 mouseLen = mouseNorm.Length();
+	mouseNorm /= mouseLen;
+
+	// out of range
+	if (mouseLen >= getMaxBuildDistance(this)) return false;
+
+	Vec2f tileaimpos;
+
+	if (mouseLen > MAX_BUILD_LENGTH * getMap().tilesize)
 	{
-		// convert aimpos to tileaimpos (on server this time);
-		Vec2f pos = this.getPosition();
-		Vec2f mouseNorm = cursorPos - pos;
-		f32 mouseLen = mouseNorm.Length();
-		const f32 maxLen = MAX_BUILD_LENGTH;
-		mouseNorm /= mouseLen;
-
-		Vec2f tileaimpos;
-
-		if (mouseLen > maxLen * getMap().tilesize)
-		{
-			f32 d = maxLen * getMap().tilesize;
-			Vec2f p = pos + Vec2f(d * mouseNorm.x, d * mouseNorm.y);
-			tileaimpos = getMap().getTileWorldPosition(getMap().getTileSpacePosition(p));
-		}
-		else
-		{
-			tileaimpos = getMap().getTileWorldPosition(getMap().getTileSpacePosition(cursorPos));
-		}
-
-		// out of range
-		if (mouseLen >= getMaxBuildDistance(this))
-		{
-			return false;
-		} 
-
-		cursorPos = getBottomOfCursor(tileaimpos, blob);
-
-		if (!serverBlobCheck(this, blob, cursorPos, repairing, repairBlob))
-			return false;
-
-		// one day we will reach an ideal world without latency, dumb edge cases and bad netcode
-		// that day is not today
-		u32 delay = (blob.isLadder() ? 1 : 2) * getCurrentBuildDelay(this) - 1;  // Waffle: Increase ladder build speed
-		SetBuildDelay(this, delay);
-
-		CShape@ shape = blob.getShape();
-		shape.server_SetActive(true);
-
-		blob.Tag("temp blob placed");
-		if (blob.hasTag("has damage owner"))
-		{
-			blob.SetDamageOwnerPlayer(this.getPlayer());
-		}
-
-		if (this.server_DetachFrom(blob))
-		{
-			if (repairing && repairBlob !is null)
-			{
-				repairBlob.server_SetHealth(repairBlob.getInitialHealth());
-				// Waffle: Don't replace stone or moss backwall
-				CMap@ map = getMap();
-				TileType type = map.getTile(cursorPos).type;
-				if (blob.exists("background tile") && type != CMap::tile_castle_back && !(type >= CMap::tile_castle_back_moss && type <= 231))
-				{
-					map.server_SetTile(repairBlob.getPosition(), blob.get_TileType("background tile"));
-				}
-				blob.server_Die();
-			}
-			else
-			{
-				blob.setPosition(cursorPos);
-				if (blob.isSnapToGrid())
-				{
-					shape.SetStatic(true);
-				}
-			}
-		}
-
-        if (blob.getName() != "spikes")
-        {
-		    DestroyScenary(cursorPos, cursorPos);
-        }
-
-		return true;
+		f32 d = MAX_BUILD_LENGTH * getMap().tilesize;
+		Vec2f p = pos + Vec2f(d * mouseNorm.x, d * mouseNorm.y);
+		tileaimpos = getMap().getTileWorldPosition(getMap().getTileSpacePosition(p));
+	}
+	else
+	{
+		tileaimpos = getMap().getTileWorldPosition(getMap().getTileSpacePosition(cursorPos));
 	}
 
-	return false;
+	cursorPos = getBottomOfCursor(tileaimpos);
+
+	if (!serverBlobCheck(this, block, cursorPos, repairing, repairBlob)) return false;
+
+	// one day we will reach an ideal world without latency, dumb edge cases and bad netcode
+	// that day is not today
+	u32 delay = (block.name == "ladder" ? 1 : 2) * getCurrentBuildDelay(this) - 1;  // Waffle: Increase ladder build speed
+	SetBuildDelay(this, delay);
+	
+	CInventory@ inv = this.getInventory();
+	CBitStream missing;
+	if (!hasRequirements(inv, block.reqs, missing, not block.buildOnGround))
+	{
+		// blob.server_Die();  // Waffle: Client side building
+		this.set_u8("buildblob", 255);
+	}
+
+	server_TakeRequirements(inv, block.reqs);
+
+	if (block.name == "seed")
+	{
+		CBlob@ carried = this.getCarriedBlob();
+		if (carried is null) return false;
+		if (!this.server_DetachFrom(carried)) return false;
+		carried.setPosition(cursorPos);
+		if (carried.isSnapToGrid())
+		{
+			carried.getShape().SetStatic(true);
+		}
+
+		CBlob@ new = this.server_PutOutInventory(block.name);
+		if (new !is null)
+		{
+			this.server_Pickup(new);
+		}
+	}
+	else if (repairing && repairBlob !is null)
+	{
+		repairBlob.server_SetHealth(repairBlob.getInitialHealth());
+		// Waffle: Don't replace stone or moss backwall
+		CMap@ map = getMap();
+		TileType type = map.getTile(cursorPos).type;
+		if (block.backgroundTile != 0 && type != CMap::tile_castle_back && !(type >= CMap::tile_castle_back_moss && type <= 231))
+		{
+			map.server_SetTile(repairBlob.getPosition(), block.backgroundTile);
+		}
+	}
+	else
+	{
+		CBlob@ newBlob = server_CreateBlob(block.name, this.getTeamNum(), cursorPos);
+		newBlob.setAngleDegrees(block.noRotate ? 0 : this.get_u16("build_angle"));
+		if (newBlob.isSnapToGrid())
+		{
+			newBlob.getShape().SetStatic(true);
+		}
+		if (newBlob.hasTag("has damage owner"))
+		{
+			newBlob.SetDamageOwnerPlayer(this.getPlayer());
+		}
+	}
+
+	if (block.name != "spikes")
+	{
+		DestroyScenary(cursorPos, cursorPos);
+	}
+
+	return true;
 }
 
 // Returns true if pos is valid
-bool serverBlobCheck(CBlob@ blob, CBlob@ blobToPlace, Vec2f cursorPos, bool repairing = false, CBlob@ repairBlob = null)
+bool serverBlobCheck(CBlob@ blob, BuildBlock@ block, Vec2f cursorPos, bool repairing = false, CBlob@ repairBlob = null)
 {
 	// Pos check of about 8 tiles, accounts for people with lag
 	Vec2f pos = (blob.getPosition() - cursorPos) / 2;
@@ -114,7 +130,11 @@ bool serverBlobCheck(CBlob@ blob, CBlob@ blobToPlace, Vec2f cursorPos, bool repa
 		return false;
 
 	// Make sure we actually have support at our cursor pos
-	if (!(blobToPlace.getShape().getConsts().support > 0 ? map.hasSupportAtPos(cursorPos) : true)) 
+	if (!(block.support > 0 ? map.hasSupportAtPos(cursorPos) : true)) 
+		return false;
+
+	// Waffle: Client side building
+	if (!hasTileAnchor(map, map.getTileOffsetFromTileSpace(map.getTileSpacePosition(cursorPos))))
 		return false;
 
 	// Is the pos currently collapsing?
@@ -139,7 +159,7 @@ bool serverBlobCheck(CBlob@ blob, CBlob@ blobToPlace, Vec2f cursorPos, bool repa
         const bool no_solids = sectors[i].name == "no solids";
         const bool no_blobs = sectors[i].name == "no blobs";
 		const bool tree_sector = no_build && owner !is null && (owner.hasTag("tree") || owner.hasTag("scenary"));  // Waffle: Allow building platforms on trees
-        if (blobToPlace.getName() == "spikes")  // Waffle: Allow spike dropping at the top of the map
+        if (block.name == "spikes")  // Waffle: Allow spike dropping at the top of the map
         {
             const bool has_adjacent = (// Can't place next to something it'd stick to
                 map.isTileSolid(pos + Vec2f(0,             map.tilesize))  ||
@@ -152,14 +172,14 @@ bool serverBlobCheck(CBlob@ blob, CBlob@ blobToPlace, Vec2f cursorPos, bool repa
                 return false;
             }
         }
-		else if (blobToPlace.isPlatform() && tree_sector)  // Waffle: Allow building platforms on trees
+		else if ((block.name == "wooden_platform" || block.name == "bridge") && tree_sector)  // Waffle: Allow building platforms on trees
 		{
 			continue;
 		}
-        else if (no_build && blobToPlace.getName() != "ladder" || no_solids || no_blobs)  // Waffle: Prevent solids and blobs
+        else if (no_build && block.name != "ladder" || no_solids || no_blobs)  // Waffle: Prevent solids and blobs
         {
             CBlob@ owner = getBlobByNetworkID(sectors[i].ownerID);
-            if (owner is null || !owner.hasTag("building") || !isTreeSeed(blobToPlace))
+            if (owner is null || !owner.hasTag("building") || !isTreeSeed(blob.getCarriedBlob()))
             {
                 return false;
             }
@@ -176,13 +196,13 @@ bool serverBlobCheck(CBlob@ blob, CBlob@ blobToPlace, Vec2f cursorPos, bool repa
 	if (repairing && repairBlob !is null)
 	{
 		// Are we trying to repair a different blob?
-		if (repairBlob.getName() != blobToPlace.getName())
+		if (repairBlob.getName() != block.name)
 		{
 			return false;
 		}
 
 		// Are we trying to repair something at full health?
-		if (repairBlob.getHealth() == blobToPlace.getInitialHealth())
+		if (repairBlob.getHealth() == repairBlob.getInitialHealth())
 		{
 			return false;
 		}
@@ -191,7 +211,7 @@ bool serverBlobCheck(CBlob@ blob, CBlob@ blobToPlace, Vec2f cursorPos, bool repa
 	return true;
 } 
 
-Vec2f getBottomOfCursor(Vec2f cursorPos, CBlob@ carryBlob)
+Vec2f getBottomOfCursor(Vec2f cursorPos)
 {
 	// check at bottom of cursor
 	CMap@ map = getMap();
@@ -234,9 +254,10 @@ void PositionCarried(CBlob@ this, CBlob@ carryBlob)
 	}
 	else
 	{
-		if (!carryBlob.hasTag("place norotate"))
+		if (!carryBlob.hasTag("place norotate"))  // Waffle: Client side building
 		{
 			carryBlob.setAngleDegrees(0.0f);
+			carryBlob.setAngularVelocity(0.0f);
 		}
 		AttachmentPoint@ hands = this.getAttachments().getAttachmentPointByName("PICKUP");
 		if (hands !is null)
@@ -283,245 +304,264 @@ void onInit(CBlob@ this)
 	this.addCommandID("placeBlob");
 	this.addCommandID("repairBlob");
 	this.addCommandID("rotateBlob");
+	this.addCommandID("rotateBlobClient");   // Waffle: Client side building
+	this.addCommandID("placeBlobRejected");  // Waffle: --
 
 	this.set_u16("build_angle", 0);
 
+	this.getCurrentScript().runFlags |= Script::tick_not_ininventory;  // Waffle: Client side building
 	this.getCurrentScript().runFlags |= Script::tick_not_attached;
 	this.getCurrentScript().removeIfTag = "dead";
+
+	// Waffle: Cache default hands offset
+	AttachmentPoint@ hands = this.getAttachments().getAttachmentPointByName("PICKUP");
+	if (hands is null || this.exists(DEFAULT_HANDS_OFFSET_PROP)) return;
+	this.set_Vec2f(DEFAULT_HANDS_OFFSET_PROP, hands.offset);
 }
 
 void onTick(CBlob@ this)
 {
+	// Waffle: Client side building
+	BlockCursor @bc;
+	this.get("blockCursor", @bc);
+	if (bc is null) return;
+	BuildBlock@ block = getBlockByIndex(this, this.get_u8("buildblob"));
+
+	if (isClient() && block !is null)
+	{
+		bc.hasReqs = hasRequirements(this.getInventory(), block.reqs, bc.missing, not block.buildOnGround);
+	}
+
 	CControls@ controls = this.getControls();
+	if (controls is null) return;
 
-	if (controls is null || this.isInInventory())
+	CBlob@ blob = this.getCarriedBlob();
+	if (blob !is null)
 	{
-		return;
-	}
-
-	//don't build with menus open
-	if (getHUD().hasMenus())
-	{
-		return;
-	}
-
-	CBlob @carryBlob = this.getCarriedBlob();
-	if (carryBlob !is null)
-	{
-		if (carryBlob.hasTag("place ignore facing"))
+		if (blob.hasTag("place ignore facing"))
 		{
-			carryBlob.getSprite().SetFacingLeft(false);
+			blob.getSprite().SetFacingLeft(false);
 		}
 
 		// hide block in hands when placing close
-		if (!carryBlob.isSnapToGrid())
+		if (!blob.isSnapToGrid())
 		{
-			PositionCarried(this, carryBlob);
+			PositionCarried(this, blob);
 		}
 		else
 		{
-			if (carryBlob.hasTag("place norotate"))
+			// Waffle: Cache default hands offset
+			AttachmentPoint@ hands = this.getAttachments().getAttachmentPointByName("PICKUP");
+			if (hands !is null && this.exists(DEFAULT_HANDS_OFFSET_PROP))
 			{
-				this.getCarriedBlob().setAngleDegrees(0.0f);
+				hands.offset = this.get_Vec2f(DEFAULT_HANDS_OFFSET_PROP);
+			}
+
+			if (blob.hasTag("place norotate"))
+			{
+				blob.setAngleDegrees(0.0f);
 			}
 			else
 			{
-				this.getCarriedBlob().setAngleDegrees(this.get_u16("build_angle"));
+				blob.setAngleDegrees(this.get_u16("build_angle"));
 			}
 		}
 	}
 
-	if (!this.isMyPlayer())
-	{
-		return;
-	}
-
-////                     ONLY MYPLAYER STUFF BEYOND THIS LINE                   ////
-	BlockCursor @bc;
-	this.get("blockCursor", @bc);
-	if (bc is null)
-	{
-		return;
-	}
+	//don't build with menus open
+	if (getHUD().hasMenus()) return;
+	if (!this.isMyPlayer()) return;
+	//////////// ONLY MYPLAYER STUFF BEYOND THIS LINE ////////////
 
 	bc.blobActive = false;
 
-	if (carryBlob is null)
-	{
-		return;
-	}
-
 	if (isBuildDelayed(this))
 	{
+		// Waffle: Client side building
 		// don't draw blob while waiting to build
-		if (carryBlob !is null)
-		{
-			carryBlob.SetVisible(false);
-		}
+		// if (carryBlob !is null)
+		// {
+		// 	carryBlob.SetVisible(false);
+		// }
 		return;
 	}
 
 	SetTileAimpos(this, bc);
 	// check buildable
-
 	bc.buildable = false;
 	bc.supported = false;
-	bc.hasReqs = true;
 
-	u8 blockIndex = this.get_u8("buildblob");
-	BuildBlock @block = getBlockByIndex(this, blockIndex);
-	if (block !is null && block.name == carryBlob.getName()) {
-		bc.hasReqs = hasRequirements(this.getInventory(), block.reqs, bc.missing, not block.buildOnGround);
+	// Waffle: Client side building
+	if (block is null) return;
+
+	CMap@ map = this.getMap();
+	bool snap = block.snapToGrid;
+
+	// Waffle: Client side building
+	// if (carryBlob !is null)
+	// {
+	// 	carryBlob.SetVisible(!carryBlob.hasTag("temp blob"));
+	// }
+
+	if (snap) // activate help line
+	{
+		bc.blobName = block.name;  // Waffle: Add specific type
+		bc.blobActive = true;
+		bc.blockActive = false;
 	}
 
-	if (carryBlob !is null)
+	if (bc.cursorClose)
 	{
-		CMap@ map = this.getMap();
-		bool snap = carryBlob.isSnapToGrid();
-
-		carryBlob.SetVisible(!carryBlob.hasTag("temp blob"));
-
-		bool isLadder = false;
-		if (carryBlob.getName() == "ladder")
+		if (snap) // if snaps to grid make cursor
 		{
-			isLadder = true;
-		}
+			Vec2f halftileoffset(map.tilesize * 0.5f, map.tilesize * 0.5f);
+			f32 tsqr = halftileoffset.LengthSquared() - 1.0f;
+			CMap@ map = this.getMap();
+			TileType buildtile = 256;   // something else than a tile
+			Vec2f bottomPos = getBottomOfCursor(bc.tileAimPos);
+			bool overlapped = false;
 
-		if (snap) // activate help line
-		{
-            bc.blobName = carryBlob.getName();  // Waffle: Add specific type
-			bc.blobActive = true;
-			bc.blockActive = false;
-		}
-
-		if (bc.cursorClose)
-		{
-			if (snap) // if snaps to grid make cursor
+			if (block.name == "ladder" || block.name == "wooden_platform" || block.name == "bridge")   // Waffle: Allow building platforms on trees
 			{
-				Vec2f halftileoffset(map.tilesize * 0.5f, map.tilesize * 0.5f);
+				overlapped = false;
+				CBlob@[] buildBlock;
 
-				CMap@ map = this.getMap();
-				TileType buildtile = 256;   // something else than a tile
-				Vec2f bottomPos = getBottomOfCursor(bc.tileAimPos, carryBlob);
-
-				bool overlapped;
-
-				if (isLadder || carryBlob.isPlatform())   // Waffle: Allow building platforms on trees
+				if (map.getBlobsInRadius(bottomPos, 0.5f, @buildBlock))
 				{
-					Vec2f ontilepos = halftileoffset + bc.tileAimPos;
-
-					overlapped = false;
-					CBlob@[] b;
-
-					f32 tsqr = halftileoffset.LengthSquared() - 1.0f;
-
-					if (map.getBlobsInRadius(ontilepos, 0.5f, @b))
+					for (uint nearblob_step = 0; nearblob_step < buildBlock.length && !overlapped; ++nearblob_step)
 					{
-						for (uint nearblob_step = 0; nearblob_step < b.length && !overlapped; ++nearblob_step)
-						{
-							CBlob@ blob = b[nearblob_step];
+						CBlob@ blob = buildBlock[nearblob_step];
 
-							string bname = blob.getName();
-							if (isLadder)
-							{
-								if (blob is carryBlob || blob.hasTag("player") || !isBlocking(blob) || !blob.getShape().isStatic())
-								{
-									continue;
-								}
-							}
-							else if (blob.hasTag("tree"))  // Waffle: Allow building platforms on trees
+						string bname = blob.getName();
+						if (block.name == "ladder")
+						{
+							if (blob.hasTag("player") || !isBlocking(blob) || !blob.getShape().isStatic())
 							{
 								continue;
 							}
-
-							overlapped = (blob.getPosition() - ontilepos).LengthSquared() < tsqr;
 						}
-					}
-				}
-				else
-				{
-					overlapped = carryBlob.isOverlappedAtPosition(bottomPos, carryBlob.getAngleDegrees());
-				}
-
-				bc.buildableAtPos = isBuildableAtPos(this, bottomPos, buildtile, carryBlob, bc.sameTileOnBack) && !overlapped;
-				bc.rayBlocked = isBuildRayBlocked(this.getPosition(), bc.tileAimPos + halftileoffset, bc.rayBlockedPos);
-				bc.buildable = bc.buildableAtPos && !bc.rayBlocked;
-				bc.supported = carryBlob.getShape().getConsts().support > 0 ? map.hasSupportAtPos(bc.tileAimPos) : true;
-				//printf("bc.buildableAtPos " + bc.buildableAtPos + " bc.supported " + bc.supported );
-			}
-		}
-
-
-		// place blob with action1 key
-		if (!getHUD().hasButtons() && !carryBlob.hasTag("custom drop"))
-		{
-			if (this.isKeyPressed(key_action1))
-			{
-				if (snap && bc.cursorClose && bc.hasReqs && bc.buildable && bc.supported)
-				{
-					CMap@ map = getMap();
-
-					CBlob@ currentBlobAtPos = null;
-
-					CBlob@[] blobsAtPos;
-					map.getBlobsAtPosition(getBottomOfCursor(bc.tileAimPos, carryBlob), blobsAtPos);
-
-					for (int i = 0; i < blobsAtPos.size(); i++)
-					{
-						CBlob@ blobAtPos = blobsAtPos[i];
-						
-						if (isRepairable(blobAtPos))
+						else if (blob.hasTag("tree"))  // Waffle: Allow building platforms on trees
 						{
-							@currentBlobAtPos = getBlobByNetworkID(blobAtPos.getNetworkID());
+							continue;
 						}
-					}
 
-					CBitStream params;
-					params.write_u16(carryBlob.getNetworkID());
-					params.write_Vec2f(this.getAimPos()); // we're gonna send the aimpos and double-check range on server for safety
-					//params.write_Vec2f(getBottomOfCursor(bc.tileAimPos, carryBlob));
-
-					if (currentBlobAtPos !is null && carryBlob.getName() == currentBlobAtPos.getName() && currentBlobAtPos.getHealth() < currentBlobAtPos.getInitialHealth() && currentBlobAtPos.getName() != "ladder")
-					{
-						params.write_u16(currentBlobAtPos.getNetworkID());
-						this.SendCommand(this.getCommandID("repairBlob"), params);
+						overlapped = (blob.getPosition() - bottomPos).LengthSquared() < tsqr && isBlocking(blob) && !(blob.getName() == block.name && blob.getHealth() < blob.getInitialHealth());
 					}
-					else
-					{
-						this.SendCommand(this.getCommandID("placeBlob"), params);
-					}
-
-					// u32 delay = 2 * getCurrentBuildDelay(this);    // Waffle: Don't decrease blob delay
-					SetBuildDelay(this, getCurrentBuildDelay(this));  // Waffle: --
-					bc.blobActive = false;
-				}
-				else if (snap && this.isKeyJustPressed(key_action1))
-				{
-					this.getSprite().PlaySound("NoAmmo.ogg", 0.5);
 				}
 			}
-
-			if (this.isKeyJustPressed(key_action3))
+			else
 			{
-				s8 rotateDir = controls.ActionKeyPressed(AK_BUILD_MODIFIER) ? -1 : 1;
-
-				u16 new_angle = (360 + this.get_u16("build_angle") + 90 * rotateDir) % 360;
-				this.set_u16("build_angle", new_angle);
-
-				CBitStream params;
-				params.write_u16(new_angle);
-				this.SendCommand(this.getCommandID("rotateBlob"), params);
+				// Waffle: Client side building
+				const bool isSeed = block.name == "seed";
+				CBlob@[] overlapping;
+				map.getBlobsInRadius(bottomPos, 0.5f, @overlapping);
+				for (u16 i = 0; i < overlapping.length && !overlapped; i++)
+				{
+					CBlob@ blob = overlapping[i];
+					if (blob is null) continue;
+					if (isSeed && !blob.getShape().isStatic()) continue;
+					overlapped = (blob.getPosition() - bottomPos).LengthSquared() < tsqr && isBlocking(blob) && !(blob.getName() == block.name && blob.getHealth() < blob.getInitialHealth());
+				}
 			}
+
+			Vec2f tilePos = bc.tileAimPos / map.tilesize;  // Waffle: Client side building
+			bc.buildableAtPos = isBuildableAtPos(this, bottomPos, block, bc.sameTileOnBack) && !overlapped && !isGhostBlocked(tilePos);  // Waffle: Client side building
+			bc.rayBlocked = isBuildRayBlocked(this.getPosition(), bc.tileAimPos + halftileoffset, bc.rayBlockedPos);
+			bc.buildable = bc.buildableAtPos && !bc.rayBlocked;
+			bc.supported = block.support > 0 ? map.hasSupportAtPos(bc.tileAimPos) || hasGhostSupport(tilePos) : true;  // Waffle: Client side building
+			//printf("bc.buildableAtPos " + bc.buildableAtPos + " bc.supported " + bc.supported );
 		}
 	}
 
+	// place blob with action1 key
+	if (!getHUD().hasButtons())
+	{
+		if (this.isKeyPressed(key_action1))
+		{
+			if (snap && bc.cursorClose && bc.hasReqs && bc.buildable && bc.supported)
+			{
+				CMap@ map = getMap();
+
+				CBlob@ currentBlobAtPos = null;
+
+				CBlob@[] blobsAtPos;
+				map.getBlobsAtPosition(getBottomOfCursor(bc.tileAimPos), blobsAtPos);
+
+				for (int i = 0; i < blobsAtPos.size(); i++)
+				{
+					CBlob@ blobAtPos = blobsAtPos[i];
+					
+					if (isRepairable(blobAtPos))
+					{
+						@currentBlobAtPos = getBlobByNetworkID(blobAtPos.getNetworkID());
+					}
+				}
+
+				CBitStream params;
+				params.write_Vec2f(this.getAimPos()); // we're gonna send the aimpos and double-check range on server for safety
+				//params.write_Vec2f(getBottomOfCursor(bc.tileAimPos));
+
+				// Waffle: Client side building
+				if (currentBlobAtPos !is null && block.name == currentBlobAtPos.getName() && currentBlobAtPos.getHealth() < currentBlobAtPos.getInitialHealth() && currentBlobAtPos.getName() != "ladder")
+				{
+					params.write_u16(currentBlobAtPos.getNetworkID());
+					this.SendCommand(this.getCommandID("repairBlob"), params);
+				}
+				else
+				{
+					Vec2f ghostTilePos = map.getTileSpacePosition(bc.tileAimPos);
+					params.write_Vec2f(ghostTilePos);
+					this.SendCommand(this.getCommandID("placeBlob"), params);
+					AddGhostBlock(
+						0,
+						block.name,
+						block.icon,
+						ghostTilePos,
+						Texture::width(block.icon) / 2,
+						block.noRotate ? 0 : this.get_u16("build_angle"),
+						block.name == "seed" ? this.isFacingLeft() : false,
+						block.support,
+						getRequiredQuantity(block.reqs, "blob", "mat_wood"),
+						getRequiredQuantity(block.reqs, "blob", "mat_stone")
+					);
+				}
+
+				// u32 delay = 2 * getCurrentBuildDelay(this);    // Waffle: Don't decrease blob delay
+				SetBuildDelay(this, getCurrentBuildDelay(this));  // Waffle: --
+				bc.blobActive = false;
+			}
+			else if (snap && this.isKeyJustPressed(key_action1))
+			{
+				this.getSprite().PlaySound("NoAmmo.ogg", 0.5);
+			}
+		}
+
+		// Waffle: Do not rotate when holding an activatable
+		string[]@ names;
+		if (!this.get("names to activate", @names)) return;
+
+		AttachmentPoint@ hands = this.getAttachments().getAttachmentPointByName("PICKUP");
+		CBlob@ held = hands.getOccupied();
+		if (this.isKeyJustPressed(key_action3) && (held is null || names.find(held.getName()) == -1))  // Waffle: Do not rotate when holding an activatable
+		{
+			s8 rotateDir = controls.ActionKeyPressed(AK_BUILD_MODIFIER) ? -1 : 1;
+
+			u16 new_angle = (360 + this.get_u16("build_angle") + 90 * rotateDir) % 360;
+			this.set_u16("build_angle", new_angle);
+
+			CBitStream params;
+			params.write_u16(new_angle);
+			this.SendCommand(this.getCommandID("rotateBlob"), params);
+		}
+	}
 }
 
 void onInit(CSprite@ this)
 {
-	this.getCurrentScript().runFlags |= Script::tick_not_attached;
-	this.getCurrentScript().runFlags |= Script::tick_hasattached;
-	this.getCurrentScript().runFlags |= Script::tick_myplayer;
+	// Waffle: Client side building
+	// this.getCurrentScript().runFlags |= Script::tick_not_attached;
+	// this.getCurrentScript().runFlags |= Script::tick_hasattached;
+	// this.getCurrentScript().runFlags |= Script::tick_myplayer;
 	this.getCurrentScript().removeIfTag = "dead";
 }
 
@@ -529,114 +569,178 @@ void onInit(CSprite@ this)
 void onRender(CSprite@ this)
 {
 	CBlob@ blob = this.getBlob();
-	if (getHUD().hasButtons())
-	{
-		return;
-	}
-	if (blob.isKeyPressed(key_action2) || blob.isKeyPressed(key_pickup))   //hack: dont show when builder is attacking
-	{
-		return;
-	}
-	if (isBuildDelayed(blob))
-	{
-		return;
-	}
 
+	// if (isBuildDelayed(blob))  // Waffle: Client side building
+	// {
+	// 	return;
+	// }
+
+	if (blob.isAttached()) return;  // Waffle: Client side building
+
+	// Waffle: Client side building
 	// draw a map block or other blob that snaps to grid
-	CBlob@ carryBlob = blob.getCarriedBlob();
+	BuildBlock@ buildBlock = getBlockByIndex(blob, blob.get_u8("buildblob"));
 
-	if (carryBlob !is null) // && carryBlob.isSnapToGrid()
+	BlockCursor @bc;
+	blob.get("blockCursor", @bc);
+	if (bc is null) return;
+
+	u16 buildAngle = 0;
+	if (buildBlock !is null && bc.hasReqs && buildBlock.name != "seed")  // Seeds are actual held blobs, don't draw again
 	{
-		if (!carryBlob.isSnapToGrid())
-		{
-			return;
-		}
+		// Waffle: Allow showing when holding pickup
+		if (blob.isKeyPressed(key_action2)) return;
+		Vec2f offset = HELD_BUILD_BLOCK_OFFSET;
+		offset.x *= blob.isFacingLeft() ? -1 : 1;
+		buildAngle = buildBlock.noRotate ? 0 : blob.get_u16("build_angle");
+		
+		DrawGhostBlock(
+			buildBlock.icon,
+			smoothPos(blob) + offset,
+			Texture::width(buildBlock.icon) / 2,
+			buildAngle,
+			blob.isFacingLeft(),
+			SColor(255, 255, 255, 255),
+			true,
+			this.getZ() + 1.1f,
+			true
+		);
+	}
 
-		BlockCursor @bc;
-		blob.get("blockCursor", @bc);
+	if (!blob.isMyPlayer()) return;
+	if (getHUD().hasButtons()) return;  // Waffle: Client side building
 
-		if (bc !is null)
+	Driver@ driver = getDriver();
+	SColor color;
+	Vec2f pos;
+	if (bc.cursorClose && bc.hasReqs && bc.buildable)
+	{
+		if (bc.buildable && bc.supported)
 		{
-			if (bc.cursorClose && bc.hasReqs && bc.buildable)
+			color.set(255, 255, 255, 255);
+			pos = getBottomOfCursor(bc.tileAimPos);
+
+			// Waffle: Rotate held block when repairing
+			CMap@ map = getMap();
+			CBlob@[] blobsAtPos;
+			map.getBlobsAtPosition(getBottomOfCursor(bc.tileAimPos), blobsAtPos);
+
+			for (int i = 0; i < blobsAtPos.size(); i++)
 			{
-				SColor color;
-
-				if (bc.buildable && bc.supported)
+				CBlob@ blobAtPos = blobsAtPos[i];
+				
+				if (isRepairable(blobAtPos))
 				{
-					color.set(255, 255, 255, 255);
-					carryBlob.RenderForHUD(getBottomOfCursor(bc.tileAimPos, carryBlob) - carryBlob.getPosition(), 0.0f, color, RenderStyle::normal);
-
-                    // Waffle: Render tree heights
-                    if (isTreeSeed(carryBlob))
-                    {
-                        DrawTreeHeight(getDriver(), getMap(), bc.tileAimPos);
-                    }
-				}
-				else
-				{
-					color.set(255, 255, 46, 50);
-					Vec2f offset(0.0f, -1.0f + 1.0f * ((getGameTime() * 0.8f) % 8));
-					carryBlob.RenderForHUD(getBottomOfCursor(bc.tileAimPos, carryBlob) + offset - carryBlob.getPosition(), 0.0f, color, RenderStyle::normal);
+					buildAngle = blobAtPos.getAngleDegrees();
 				}
 			}
-			else
-			{
-				f32 halfTile = getMap().tilesize / 2.0f;
-				Vec2f aimpos = blob.getMovement().getVars().aimpos;
-				carryBlob.RenderForHUD(Vec2f(aimpos.x - halfTile, aimpos.y - halfTile) - carryBlob.getPosition(), 0.0f,
-				                       SColor(255, 255, 46, 50) ,
-				                       RenderStyle::normal);
-			}
 		}
+		else
+		{
+			color.set(255, 255, 46, 50);
+			Vec2f offset(0.0f, -1.0f + 1.0f * ((getGameTime() * 0.8f) % 8));
+			pos = getBottomOfCursor(bc.tileAimPos) + offset;
+		}
+	}
+	else
+	{
+		color.set(255, 255, 46, 50);
+		const u32 gametime = getGameTime();
+		Vec2f offset(-0.2f + 0.4f * (Maths::Sin(getGameTime() * 0.5f)), 0.0f);
+		pos = blob.getAimPos() + getCamera().getInterpolationOffset() + offset;
+	}
+	if (buildBlock !is null)
+	{
+		DrawGhostBlock(
+			buildBlock.icon,
+			pos,
+			Texture::width(buildBlock.icon) / 2,
+			buildAngle,
+			buildBlock.name == "seed" ? blob.isFacingLeft() : false,
+			color,
+			false,
+			1000
+		);
 	}
 }
 
 void onCommand(CBlob@ this, u8 cmd, CBitStream @params)
 {
+	if (isClient())
+	{
+		if (cmd == this.getCommandID("rotateBlobClient"))
+		{
+			u16 angle;
+			if (!params.saferead_u16(angle)) return;
+
+			// Waffle: Client side block selection
+			if (this.isMyPlayer()) return;
+
+			this.set_u16("build_angle", angle);
+		}
+		else if (cmd == this.getCommandID("placeBlobRejected"))
+		{
+			if (!this.isMyPlayer()) return;
+
+			Vec2f ghostTilePos;
+			if (!params.saferead_Vec2f(ghostTilePos)) return;
+
+			RejectGhostBlock(ghostTilePos);
+		}
+		return;
+	}
 	if (!isServer()) return;
+
+	// Waffle: Client side building
+	CPlayer@ callerp = getNet().getActiveCommandPlayer();
+	if (callerp is null) return;
+
+	CBlob@ caller = callerp.getBlob();
+	if (caller !is this) return;
 
 	if (cmd == this.getCommandID("rotateBlob"))
 	{
-		CPlayer@ callerp = getNet().getActiveCommandPlayer();
-		if (callerp is null) return;
-
-		CBlob@ caller = callerp.getBlob();
-		if (caller is null) return;
-
-		if (caller !is this) return;
-
 		u16 angle;
-		if (!params.saferead_u16(angle)) return;
+		if (!params.saferead_u16(angle) || angle % 90 != 0 || angle >= 360) return;  // Waffle: Clamp rotations
 
 		this.set_u16("build_angle", angle);
+
+		// Waffle: Client side block selection
+		CBitStream clientParams;
+		clientParams.write_u16(angle);
+		this.SendCommand(this.getCommandID("rotateBlobClient"), clientParams);
 		return;
 	}
 	else if (cmd == this.getCommandID("placeBlob"))
 	{
-		u16 block_id;
-		if (!params.saferead_u16(block_id)) return;
-		CBlob @carryBlob = getBlobByNetworkID(block_id);
-		if (carryBlob is null) return;
+		BuildBlock@ block = getBlockByIndex(this, this.get_u8("buildblob"));
+		if (block is null) return;
 
 		Vec2f aimpos;
 		if (!params.saferead_Vec2f(aimpos)) return;
-			
-		if (PlaceBlob(this, carryBlob, aimpos))
+		
+		// Waffle: Client side building
+		Vec2f ghostTilePos;
+		if (!params.saferead_Vec2f(ghostTilePos)) return;
+		
+		if (PlaceBlob(this, block, aimpos))
 		{
 			CPlayer@ p = this.getPlayer();
             if (p !is null)
             {
-                GE_BuildBlob(p.getNetworkID(), carryBlob.getName()); // gameplay event for coins
+                GE_BuildBlob(p.getNetworkID(), block.name); // gameplay event for coins
             }
+		}
+		else  // Waffle: Client side building
+		{
+			server_RejectGhostBlock(this, this.getCommandID("placeBlobRejected"), ghostTilePos);
 		}
 
 	}
 	else if (cmd == this.getCommandID("repairBlob"))
 	{
-		u16 block_id;
-		if (!params.saferead_u16(block_id)) return;
-		CBlob @carryBlob = getBlobByNetworkID(block_id);
-		if (carryBlob is null) return;
+		BuildBlock@ block = getBlockByIndex(this, this.get_u8("buildblob"));
+		if (block is null) return;
 
 		Vec2f aimpos;
 		if (!params.saferead_Vec2f(aimpos)) return;
@@ -651,39 +755,49 @@ void onCommand(CBlob@ this, u8 cmd, CBitStream @params)
 
 		if (repairing) // is there a blobtile here?
 		{
-			if (PlaceBlob(this, carryBlob, aimpos, true, repairBlob))
+			if (PlaceBlob(this, block, aimpos, true, repairBlob))
 			{
 				CPlayer@ p = this.getPlayer();
 				if (p !is null)
 				{
-					GE_BuildBlob(p.getNetworkID(), carryBlob.getName()); // gameplay event for coins
+					GE_BuildBlob(p.getNetworkID(), block.name); // gameplay event for coins
                 }
 			}
 		}
 		else // there's nothing here so we can place a new one
 		{
-			if (PlaceBlob(this, carryBlob, aimpos))
+			if (PlaceBlob(this, block, aimpos))
 			{
 				CPlayer@ p = this.getPlayer();
 				if (p !is null)
 				{
-					GE_BuildBlob(p.getNetworkID(), carryBlob.getName()); // gameplay event for coins
+					GE_BuildBlob(p.getNetworkID(), block.name); // gameplay event for coins
 				}
 			}
 		}
 	}
 }
 
+// Waffle: All classes can place trees
+void onAttach(CBlob@ this, CBlob@ attached, AttachmentPoint @attachedPoint)
+{
+	if (this is null || attached is null) return;
+	const string name = attached.getName();
+	if (name != "bucket" && name != "drill" && name != "seed" && !attached.hasTag("vehicle")) return;
+	ClearCarriedBlock(this);
+}
+
 void onDetach(CBlob@ this, CBlob@ detached, AttachmentPoint@ attachedPoint)
 {
-	// set visible in case of detachment and was invisible for HUD
-	detached.SetVisible(true);
-
-	if (detached.hasTag("temp blob placed"))  // wont happen on client
+	// Waffle: Client side building
+	if (detached.getName() == "seed")
 	{
-		// override ignore collision so we can step on our ladder
-		this.IgnoreCollisionWhileOverlapped(null);
-		detached.IgnoreCollisionWhileOverlapped(null);
-		detached.Untag("temp blob placed");
+		if (not detached.hasTag('temp blob placed')) return;
+
+		CBlob@ anotherBlob = this.getInventory().getItem(detached.getName());
+		if (anotherBlob !is null)
+		{
+			this.server_Pickup(anotherBlob);
+		}
 	}
 }
