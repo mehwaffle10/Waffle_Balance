@@ -123,7 +123,17 @@ void DrawInventoryOnHUD(CBlob@ this, Vec2f tl)
 			// Waffle: Client side building
 			CSprite@ sprite = item.getSprite();
 			if (sprite is null) continue;
-			Animation@ animation = sprite.getAnimation(name == "seed" ? "loadedSeed" : "default");
+			string animationName = "default";
+			if (name == "seed")
+			{
+				animationName = "loadedSeed";
+			}
+			else if (name == "chicken")
+			{
+				animationName = "idle";
+			}
+			
+			Animation@ animation = sprite.getAnimation(animationName);
 			if (animation is null) continue;
 			const int quantity = Maths::Max(inv.getCount(name) - getTotalGhostBlockCost(name), 0);
 			uint8 index = (animation.getFramesCount() - 1) * Maths::Min(quantity, item.maxQuantity) / item.maxQuantity;
