@@ -490,7 +490,8 @@ DISCLAIMER: Developed without compatibility with other mods in mind, so there's 
 - Can still convert to your team by picking them up
 - Ignore no build zones when in rock and roll mode, allowing them to destroy backwall in the flag room and behind shops
 - Now smash static blobs for 3x damage
-	- Take 0.2x damage self damage when doing so
+	- Take 0.2x damage self damage when smashing static stone structures
+- Take 25% less damage from swords (down from 50%. Arrows is still 50%, leads to 6 slashes or arrows)
 - Can be bounced off a trampoline to activate rock and roll mode
 - Tick faster in rock and roll mode (damage happens faster so it will blow holes in walls rather than phase through and break blocks intermittently)
 - Can break static blobs (doors, platforms, etc) in rock and roll mode

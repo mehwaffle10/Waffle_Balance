@@ -269,10 +269,13 @@ void onCollision(CBlob@ this, CBlob@ blob, bool solid, Vec2f normal, Vec2f point
 			this.setVelocity(blob.getOldVelocity() + hitvec * -Maths::Min(dmg * 0.33f, 1.0f));
 		}
 
-		// Waffle: Hit static stuff, hurt self
+		// Waffle: Hit static stuff, hurt self if stone
 		if (hitStatic)
 		{
-			this.server_Hit(this, point1, hitvel, dmg / 5.0f, Hitters::boulder, true);
+			if (blob.hasTag("stone"))
+			{
+				this.server_Hit(this, point1, hitvel, dmg / 5.0f, Hitters::boulder, true);
+			}
 			dmg *= 3.0f;
 		}
 
@@ -292,7 +295,11 @@ bool doesCollideWithBlob(CBlob@ this, CBlob@ blob)
 
 f32 onHit(CBlob@ this, Vec2f worldPoint, Vec2f velocity, f32 damage, CBlob@ hitterBlob, u8 customData)
 {
-	if (customData == Hitters::sword || customData == Hitters::arrow)
+	if (customData == Hitters::sword)
+	{
+		return damage *= 0.25f;
+	}
+	else if (customData == Hitters::arrow)
 	{
 		return damage *= 0.5f;
 	}
