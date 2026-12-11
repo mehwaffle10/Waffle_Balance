@@ -687,7 +687,6 @@ void onCommand(CBlob@ this, u8 cmd, CBitStream @params)
 
 			RejectGhostBlock(ghostTilePos);
 		}
-		return;
 	}
 	if (!isServer()) return;
 
