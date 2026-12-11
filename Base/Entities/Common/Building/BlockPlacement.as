@@ -184,7 +184,21 @@ void onTick(CBlob@ this)
 	{
 		if (bc.hasReqs && bc.cursorClose && bc.buildable && bc.supported)
 		{
-			Vec2f ghostTilePos = map.getTileSpacePosition(bc.tileAimPos);  // Waffle: Client side building
+			// Waffle: Client side building
+			Vec2f ghostTilePos = map.getTileSpacePosition(bc.tileAimPos);
+			AddGhostBlock(
+				block.tile,
+				block.name,
+				block.icon,
+				ghostTilePos,
+				map.tilesize / 2,
+				0,
+				false,
+				1,
+				getRequiredQuantity(block.reqs, "blob", "mat_wood"),
+				getRequiredQuantity(block.reqs, "blob", "mat_stone")
+			);
+
 			CBitStream params;
 			params.write_u8(blockIndex);
 			//params.write_Vec2f(bc.tileAimPos);
@@ -199,20 +213,6 @@ void onTick(CBlob@ this)
 			}
 			SetBuildDelay(this, block.tile < 255 ? delay : delay / 3);
 			bc.blockActive = false;
-
-			// Waffle: Client side building
-			AddGhostBlock(
-				block.tile,
-				block.name,
-				block.icon,
-				ghostTilePos,
-				map.tilesize / 2,
-				0,
-				false,
-				1,
-				getRequiredQuantity(block.reqs, "blob", "mat_wood"),
-				getRequiredQuantity(block.reqs, "blob", "mat_stone")
-			);
 		}
 		else if (this.isKeyJustPressed(key_action1) && !bc.sameTileOnBack)
 		{

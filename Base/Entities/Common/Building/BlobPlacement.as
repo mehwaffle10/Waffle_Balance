@@ -510,8 +510,6 @@ void onTick(CBlob@ this)
 				else
 				{
 					Vec2f ghostTilePos = map.getTileSpacePosition(bc.tileAimPos);
-					params.write_Vec2f(ghostTilePos);
-					this.SendCommand(this.getCommandID("placeBlob"), params);
 					AddGhostBlock(
 						0,
 						block.name,
@@ -524,6 +522,8 @@ void onTick(CBlob@ this)
 						getRequiredQuantity(block.reqs, "blob", "mat_wood"),
 						getRequiredQuantity(block.reqs, "blob", "mat_stone")
 					);
+					params.write_Vec2f(ghostTilePos);
+					this.SendCommand(this.getCommandID("placeBlob"), params);
 				}
 
 				// u32 delay = 2 * getCurrentBuildDelay(this);    // Waffle: Don't decrease blob delay
