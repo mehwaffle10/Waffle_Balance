@@ -16,25 +16,26 @@ void onRestart(CRules@ this)
 void AddGhostBlockScript()
 {
 	CMap@ map = getMap();
-	if (isServer() || map is null || map.hasScript("GhostBlocks.as")) return;
+	if (!isClient() || map is null || map.hasScript("GhostBlocks.as")) return;
 	map.AddScript("GhostBlocks.as");
 }
 
 void onBlobCreated(CRules@ this, CBlob@ blob)
 {
+	print("onBlobCreated");
 	CMap@ map = getMap();
-	if (map is null || isServer()) return;
+	if (map is null) return;
 	DeleteGhostBlockTilePos(map.getTileSpacePosition(blob.getPosition()), 0, blob);
 }
 
 void onRender(CMap@ this)
 {
-	if (isServer()) return;
+	if (!isClient()) return;
 	RenderGhostBlocks(this);
 }
 
 void onSetTile(CMap@ this, u32 index, TileType newtile, TileType oldtile)
 {
-	if (isServer()) return;
+	print("onSetTile");
 	DeleteGhostBlockTilePos(this.getTileSpacePosition(index), newtile, null);
 }
