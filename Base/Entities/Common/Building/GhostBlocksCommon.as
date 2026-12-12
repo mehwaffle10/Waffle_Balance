@@ -68,8 +68,7 @@ GhostBlocks@ getGhostBlocks()
 void RenderGhostBlocks(CMap@ map)
 {
 	GhostBlocks@ ghostBlocks = getGhostBlocks();
-	u8 i = 0;
-	for (u16 i = 0; i < ghostBlocks.blocks.length; i++)
+	for (u8 i = 0; i < ghostBlocks.blocks.length; i++)
 	{
 		GhostBlock@ block = ghostBlocks.blocks[i];
 		if (block is null || getGameTime() >= block.expires) continue;
