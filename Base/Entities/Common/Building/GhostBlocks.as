@@ -20,7 +20,7 @@ void AddGhostBlockScript()
 	map.AddScript("GhostBlocks.as");
 }
 
-void onTick(Rules@ this)
+void onTick(CRules@ this)
 {
 	PruneGhostBlocks();
 }
