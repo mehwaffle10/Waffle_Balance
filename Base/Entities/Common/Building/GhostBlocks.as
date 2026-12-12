@@ -3,14 +3,10 @@
 
 #include "GhostBlocksCommon.as"
 
-void onInit(CRules@ this)
+void onTick(CRules@ this)
 {
 	AddGhostBlockScript();
-}
-
-void onRestart(CRules@ this)
-{
-	AddGhostBlockScript();
+	PruneGhostBlocks();
 }
 
 void AddGhostBlockScript()
@@ -18,11 +14,6 @@ void AddGhostBlockScript()
 	CMap@ map = getMap();
 	if (!isClient() || map is null || map.hasScript("GhostBlocks.as")) return;
 	map.AddScript("GhostBlocks.as");
-}
-
-void onTick(CRules@ this)
-{
-	PruneGhostBlocks();
 }
 
 void onBlobCreated(CRules@ this, CBlob@ blob)
