@@ -48,6 +48,11 @@ class GhostBlocks
 	void add(TileType tile, string name, string icon, Vec2f tilePos, f32 halfWidth, f32 angle, bool flip, u8 support, u16 woodCost, u16 stoneCost)
 	{
 		if (isServer()) return;
+		if (!getRules().hasScript("GhostBlocks.as"))
+		{
+			warn("Adding ghost block without GhostBlocks.as!");
+			return;
+		}
 		blocks.push_back(GhostBlock(tile, name, icon, tilePos, halfWidth, angle, flip, support, woodCost, stoneCost));
 	}
 }
