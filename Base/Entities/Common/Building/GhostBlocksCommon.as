@@ -69,19 +69,28 @@ void RenderGhostBlocks(CMap@ map)
 {
 	GhostBlocks@ ghostBlocks = getGhostBlocks();
 	u8 i = 0;
+	for (u16 i = 0; i < ghostBlocks.blocks.length; i++)
+	{
+		GhostBlock@ block = ghostBlocks.blocks[i];
+		if (block is null || getGameTime() >= block.expires) continue;
+
+		DrawGhostBlock(block.icon, (block.tilePos + Vec2f(0.5f, 0.5f)) * map.tilesize, block.halfWidth, block.angle, block.flip, GHOST_COLOR);
+	}
+}
+
+void PruneGhostBlocks()
+{
+	GhostBlocks@ ghostBlocks = getGhostBlocks();
+	u8 i = 0;
 	while (i < ghostBlocks.blocks.length)
 	{
 		GhostBlock@ block = ghostBlocks.blocks[i];
-		if (block is null) return;
-
-		if (getGameTime() >= block.expires)
+		if (block is null || getGameTime() < block.expires)
 		{
-			ghostBlocks.blocks.removeAt(i);
+			i++;
 			continue;
 		}
-
-		DrawGhostBlock(block.icon, (block.tilePos + Vec2f(0.5f, 0.5f)) * map.tilesize, block.halfWidth, block.angle, block.flip, GHOST_COLOR);
-		i++;
+		ghostBlocks.blocks.removeAt(i);
 	}
 }
 

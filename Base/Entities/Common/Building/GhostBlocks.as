@@ -20,6 +20,11 @@ void AddGhostBlockScript()
 	map.AddScript("GhostBlocks.as");
 }
 
+void onTick(CMap@ this)
+{
+	PruneGhostBlocks();
+}
+
 void onBlobCreated(CRules@ this, CBlob@ blob)
 {
 	CMap@ map = getMap();
